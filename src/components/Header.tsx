@@ -18,8 +18,11 @@ import {
   LogIn,
   LogOut,
   History,
+  FolderOpen,
+  Crown,
 } from 'lucide-react';
 import { TournamentConfig, UserProfile } from '../types';
+import { isSuperAdminUser } from '../services/initialData';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
@@ -31,6 +34,8 @@ interface HeaderProps {
   onSelectSport: (sportId: string) => void;
   onSelectCategory: (categoryId: string) => void;
   onOpenAuth: () => void;
+  onOpenTournamentFile?: (mode: 'save' | 'open') => void;
+  canSyncFirestore?: boolean;
   onOpenNotifications: () => void;
   unreadNotificationsCount: number;
   onOpenAuditLogs?: () => void;
@@ -84,6 +89,8 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectSport,
   onSelectCategory,
   onOpenAuth,
+  onOpenTournamentFile,
+  canSyncFirestore = false,
   onOpenNotifications,
   unreadNotificationsCount,
   onOpenAuditLogs,
@@ -96,6 +103,7 @@ export const Header: React.FC<HeaderProps> = ({
   onLogout,
 }) => {
   const [showThemePicker, setShowThemePicker] = React.useState(false);
+  const isSuperAdmin = isSuperAdminUser(user);
 
   const activeSport = sports.find((s) => s.id === config.activeSportId) || sports[0];
   const activeCategoryId = config.activeCategoryId || 'ALL';
@@ -167,39 +175,64 @@ export const Header: React.FC<HeaderProps> = ({
             {/* PWA Install */}
             <PWAInstallButton />
 
+            {/* Quick Save / Open Separate Tournament (*.json) Button */}
+            {onOpenTournamentFile && (
+              <div className="flex items-center bg-slate-100/90 dark:bg-slate-800/80 p-1 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => onOpenTournamentFile('save')}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-sky-700 dark:text-sky-300 hover:bg-white dark:hover:bg-slate-700 transition cursor-pointer whitespace-nowrap"
+                  title="Lưu hoặc Mở tệp giải đấu riêng biệt (*.json: đặt tên tùy ý)"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                  <span className="hidden sm:inline">Lưu / Mở Giải (.json)</span>
+                </button>
+              </div>
+            )}
+
             {/* Inward Compact Utility Cluster: Flame Sync, Notifications, Theme Color, Dark/Light Mode */}
             <div className="flex items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800/80 p-1 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shadow-2xs">
-              {/* Nút 'Đồng bộ Firestore' đổi thành biểu tượng ngọn lửa */}
+              {/* Nút 'Đồng bộ Firestore' (Chỉ Super Admin hoặc tài khoản được Super Admin phân quyền mới đồng bộ lên Firestore) */}
               <button
                 type="button"
-                onClick={onOpenAuth}
+                onClick={() => {
+                  if (onOpenTournamentFile) {
+                    onOpenTournamentFile('save');
+                  } else {
+                    onOpenAuth();
+                  }
+                }}
                 className={`p-2 rounded-xl transition cursor-pointer relative ${
-                  syncStatus === 'synced'
+                  canSyncFirestore && syncStatus === 'synced'
                     ? 'text-amber-500 hover:text-amber-600 dark:text-amber-400'
                     : syncStatus === 'connecting'
                     ? 'text-amber-400 animate-pulse'
                     : 'text-slate-400 hover:text-slate-500'
                 }`}
                 title={
-                  syncStatus === 'synced'
-                    ? 'Cơ sở dữ liệu Firestore đang đồng bộ thời gian thực (Biểu tượng ngọn lửa)'
-                    : syncStatus === 'connecting'
-                    ? 'Đang kết nối Firestore cloud...'
-                    : 'Chế độ ngoại tuyến'
+                  canSyncFirestore
+                    ? isSuperAdmin
+                      ? 'Super Admin (tdtt.htp@gmail.com): Đang bật quyền đồng bộ dữ liệu lên Firestore'
+                      : 'Tài khoản đã được Super Admin phân quyền đồng bộ dữ liệu lên Firestore'
+                    : 'Chế độ chỉ đọc từ Firestore — Chỉ Super Admin (tdtt.htp@gmail.com) hoặc tài khoản được Super Admin phân quyền mới có thể đồng bộ lên Firestore'
                 }
                 aria-label="Đồng bộ Firestore"
               >
                 <Flame
                   className={`w-4 h-4 ${
-                    syncStatus === 'synced'
+                    canSyncFirestore && syncStatus === 'synced'
                       ? 'fill-amber-500 text-amber-500 drop-shadow-[0_0_6px_rgba(245,158,11,0.5)]'
                       : syncStatus === 'connecting'
                       ? 'fill-amber-400/40 text-amber-400 animate-bounce'
                       : 'text-slate-400'
                   }`}
                 />
-                {syncStatus === 'synced' && (
+                {canSyncFirestore && syncStatus === 'synced' ? (
                   <span className="absolute bottom-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-500 ring-1 ring-white dark:ring-slate-900" />
+                ) : (
+                  <span className="absolute bottom-0.5 right-0.5 w-3 h-3 rounded-full bg-slate-500 text-white flex items-center justify-center shadow-2xs">
+                    <Lock className="w-2 h-2" />
+                  </span>
                 )}
               </button>
 
@@ -298,7 +331,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
-            {/* Auth Buttons: "Đăng nhập: [Tên]" + Dedicated "Đăng xuất" button next to it */}
+            {/* Auth Buttons: Display User Name Only (No "Đăng nhập:" prefix) + Dedicated "Đăng xuất" button */}
             {!isLoggedIn ? (
               <button
                 type="button"
@@ -314,25 +347,36 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   type="button"
                   onClick={onOpenAuth}
-                  className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl border transition whitespace-nowrap shadow-2xs cursor-pointer max-w-[210px] truncate ${
-                    user.authProvider === 'google'
+                  className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl border transition whitespace-nowrap shadow-2xs cursor-pointer max-w-[220px] truncate ${
+                    isSuperAdmin
+                      ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700 hover:bg-amber-100'
+                      : user.authProvider === 'google'
                       ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-800 hover:bg-blue-100'
                       : user.role === 'admin'
                       ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800 hover:bg-emerald-100'
                       : 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-300 dark:border-sky-800 hover:bg-sky-100'
                   }`}
-                  title={`Tài khoản đang đăng nhập: ${user.displayName || user.username} (${user.role})`}
+                  title={`Tài khoản: ${user.displayName || user.username} (${
+                    isSuperAdmin ? 'Super Admin' : user.role
+                  })`}
                 >
                   {user.authProvider === 'google' ? (
                     <GoogleIcon />
+                  ) : isSuperAdmin ? (
+                    <Crown className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                   ) : user.role === 'admin' ? (
                     <Shield className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   ) : (
                     <UserCheck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                   )}
                   <span className="truncate">
-                    Đăng nhập: {user.displayName || user.username}
+                    {user.displayName || user.username}
                   </span>
+                  {isSuperAdmin && (
+                    <span className="px-1.5 py-0.2 rounded-md bg-amber-500 text-white text-[9px] font-black uppercase shrink-0">
+                      Super Admin
+                    </span>
+                  )}
                 </button>
 
                 {onLogout && (

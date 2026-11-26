@@ -16,6 +16,8 @@ import {
   ChevronUp,
   ChevronDown,
   ArrowUpDown,
+  Crown,
+  Flame,
 } from 'lucide-react';
 import {
   RankingCriterionConfig,
@@ -32,6 +34,7 @@ import {
   DEFAULT_SET_POINT_RULES,
   DEFAULT_VENUES,
   getEffectiveSetPointRules,
+  isSuperAdminUser,
 } from '../services/initialData';
 import {
   RANKING_RULE_OPTIONS,
@@ -90,7 +93,10 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
   const [newCritDir, setNewCritDir] = useState<'desc' | 'asc'>('desc');
   const [newCritDesc, setNewCritDesc] = useState('');
 
+  const [newAccCanSyncFirestore, setNewAccCanSyncFirestore] = useState(false);
+
   const isAdmin = currentUser.role === 'admin';
+  const isSuperAdmin = isSuperAdminUser(currentUser);
   const canManage = currentUser.role === 'admin';
 
   const handleChange = (key: keyof TournamentConfig, value: unknown) => {
@@ -162,14 +168,16 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
       assignedSports: newAccRole === 'referee' || newAccRole === 'secretary' ? newAccAssignedSports : undefined,
       assignedCategories: newAccRole === 'referee' || newAccRole === 'secretary' ? newAccAssignedCategories : undefined,
       createdAt: new Date().toISOString().slice(0, 10),
+      canSyncFirestore: isSuperAdmin ? newAccCanSyncFirestore : false,
     };
     onSaveUser(newAcc);
     setNewAccUser('');
     setNewAccName('');
     setNewAccPass('');
+    setNewAccCanSyncFirestore(false);
     setStatusNotice({
       type: 'success',
-      text: `Đã cấp tài khoản "${newAcc.username}" (${newAcc.displayName}) thành công! Đang lưu vào cơ sở dữ liệu Firestore (${users.length + 1}/30 tài khoản).`,
+      text: `Đã cấp tài khoản "${newAcc.username}" (${newAcc.displayName}) thành công! (${users.length + 1}/30 tài khoản).`,
     });
   };
 
@@ -278,16 +286,26 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
 
       {/* USER MANAGEMENT & ROLE-BASED ACCESS CONTROL */}
       <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-5">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex flex-wrap items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 gap-2">
           <div>
             <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
               <Shield className="w-4 h-4 text-sky-600" />
-              Phân Quyền Người Dùng & Cấp Mật Khẩu (Admin)
+              <span>Phân Quyền Người Dùng, Mật Khẩu & Quyền Đồng Bộ Firestore</span>
             </h3>
             <p className="text-xs text-slate-400">
-              Quản trị viên có toàn quyền cấp tài khoản mới, phân quyền và reset mật khẩu
+              Chỉ <strong>Super Admin (tdtt.htp@gmail.com)</strong> hoặc người dùng được Super Admin phân quyền mới có thể đồng bộ dữ liệu lên Cloud Firestore
             </p>
           </div>
+          {isSuperAdmin ? (
+            <span className="px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-xs font-extrabold flex items-center gap-1.5">
+              <Crown className="w-3.5 h-3.5 text-amber-600" />
+              <span>Đang đăng nhập quyền Super Admin (tdtt.htp@gmail.com)</span>
+            </span>
+          ) : (
+            <span className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold">
+              Quyền phân quyền Firestore: Chỉ dành cho Super Admin (tdtt.htp@gmail.com)
+            </span>
+          )}
         </div>
 
         {isAdmin ? (
@@ -455,6 +473,21 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                 />
               </div>
 
+              {isSuperAdmin && (
+                <label className="flex items-center gap-2 p-2.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 rounded-xl cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newAccCanSyncFirestore}
+                    onChange={(e) => setNewAccCanSyncFirestore(e.target.checked)}
+                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                  />
+                  <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                    <Flame className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                    <span>Cho phép đồng bộ dữ liệu lên Cloud Firestore</span>
+                  </div>
+                </label>
+              )}
+
               <button
                 type="submit"
                 className="w-full py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl transition cursor-pointer shadow-xs"
@@ -516,6 +549,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                       <th className="p-2.5">Họ Tên</th>
                       <th className="p-2.5">Vai Trò</th>
                       <th className="p-2.5">Phân Công Quản Lý</th>
+                      <th className="p-2.5 text-center">Đồng Bộ Firestore</th>
                       <th className="p-2.5 text-right">Reset Mật Khẩu / Xóa</th>
                     </tr>
                   </thead>
@@ -528,93 +562,155 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                           u.displayName.toLowerCase().includes(userSearchQuery.toLowerCase()) ||
                           u.role.toLowerCase().includes(userSearchQuery.toLowerCase())
                       )
-                      .map((u) => (
-                      <tr key={u.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
-                        <td className="p-2.5 font-bold font-mono text-sky-600 dark:text-sky-400">{u.username}</td>
-                        <td className="p-2.5 font-semibold text-slate-800 dark:text-slate-200">{u.displayName}</td>
-                        <td className="p-2.5">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            u.role === 'admin'
-                              ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                              : u.role === 'referee'
-                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                              : u.role === 'secretary'
-                              ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600'
-                          }`}>
-                            {u.role.toUpperCase()}
-                          </span>
-                        </td>
-                        <td className="p-2.5 text-[11px]">
-                          {u.role === 'admin' ? (
-                            <span className="text-slate-400 font-semibold">Toàn quyền giải đấu</span>
-                          ) : (
-                            <div className="space-y-0.5">
-                              <div className="font-semibold text-slate-700 dark:text-slate-300">
-                                {u.assignedSports && u.assignedSports.length > 0
-                                  ? sports.filter((s) => u.assignedSports?.includes(s.id)).map((s) => s.name).join(', ')
-                                  : 'Tất cả các môn'}
+                      .map((u) => {
+                        const uIsSuper = isSuperAdminUser(u);
+                        const hasSyncRight = uIsSuper || Boolean(u.canSyncFirestore);
+                        return (
+                          <tr key={u.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
+                            <td className="p-2.5 font-bold font-mono text-sky-600 dark:text-sky-400">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span>{u.username}</span>
+                                {uIsSuper && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black uppercase inline-flex items-center gap-0.5">
+                                    <Crown className="w-2.5 h-2.5" />
+                                    Super Admin
+                                  </span>
+                                )}
                               </div>
-                              <div className="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold">
-                                {u.assignedCategories && u.assignedCategories.length > 0
-                                  ? u.assignedCategories.join(', ')
-                                  : 'Tất cả nội dung'}
-                              </div>
-                            </div>
-                          )}
-                        </td>
-                        <td className="p-2.5 text-right">
-                          {editingUserId === u.id ? (
-                            <div className="flex items-center justify-end gap-1">
-                              <input
-                                type="text"
-                                placeholder="MK mới..."
-                                value={resetPassInput}
-                                onChange={(e) => setResetPassInput(e.target.value)}
-                                className="w-24 px-1.5 py-0.5 text-xs bg-slate-50 dark:bg-slate-900 border rounded"
-                              />
-                              <button
-                                onClick={() => {
-                                  if (!resetPassInput.trim()) {
-                                    setStatusNotice({ type: 'error', text: 'Vui lòng nhập mật khẩu mới cần reset!' });
-                                    return;
-                                  }
-                                  onSaveUser({ ...u, password: resetPassInput.trim() });
-                                  setEditingUserId(null);
-                                  setResetPassInput('');
-                                  setStatusNotice({
-                                    type: 'success',
-                                    text: `Đã đổi mật khẩu cho tài khoản "${u.username}" thành công!`,
-                                  });
-                                }}
-                                className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[11px] font-bold cursor-pointer"
+                            </td>
+                            <td className="p-2.5 font-semibold text-slate-800 dark:text-slate-200">{u.displayName}</td>
+                            <td className="p-2.5">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  uIsSuper
+                                    ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
+                                    : u.role === 'admin'
+                                    ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                    : u.role === 'referee'
+                                    ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                    : u.role === 'secretary'
+                                    ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600'
+                                }`}
                               >
-                                Lưu
-                              </button>
-                              <button onClick={() => setEditingUserId(null)} className="text-slate-400 p-1 cursor-pointer">✕</button>
-                            </div>
-                          ) : (
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                onClick={() => { setEditingUserId(u.id); setResetPassInput(''); }}
-                                className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
-                              >
-                                Reset MK
-                              </button>
-                              {u.username !== 'admin' && (
-                                <button
-                                  onClick={() => onDeleteUser(u.id)}
-                                  className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                                  title="Xóa tài khoản"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {uIsSuper ? 'SUPER ADMIN' : u.role.toUpperCase()}
+                              </span>
+                            </td>
+                            <td className="p-2.5 text-[11px]">
+                              {u.role === 'admin' || uIsSuper ? (
+                                <span className="text-slate-400 font-semibold">
+                                  {uIsSuper ? 'Toàn quyền hệ thống & Cloud Firestore' : 'Toàn quyền giải đấu'}
+                                </span>
+                              ) : (
+                                <div className="space-y-0.5">
+                                  <div className="font-semibold text-slate-700 dark:text-slate-300">
+                                    {u.assignedSports && u.assignedSports.length > 0
+                                      ? sports.filter((s) => u.assignedSports?.includes(s.id)).map((s) => s.name).join(', ')
+                                      : 'Tất cả các môn'}
+                                  </div>
+                                  <div className="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold">
+                                    {u.assignedCategories && u.assignedCategories.length > 0
+                                      ? u.assignedCategories.join(', ')
+                                      : 'Tất cả nội dung'}
+                                  </div>
+                                </div>
                               )}
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                            </td>
+                            <td className="p-2.5 text-center">
+                              {uIsSuper ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/70 text-orange-700 dark:text-orange-300 text-[10px] font-extrabold border border-orange-300 dark:border-orange-800">
+                                  <Flame className="w-3 h-3 text-orange-500 fill-orange-500" />
+                                  Toàn quyền
+                                </span>
+                              ) : isSuperAdmin ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextState = !u.canSyncFirestore;
+                                    onSaveUser({ ...u, canSyncFirestore: nextState });
+                                    setStatusNotice({
+                                      type: 'success',
+                                      text: nextState
+                                        ? `Đã CẤP quyền đồng bộ Firestore cho tài khoản "${u.username}" (${u.displayName}).`
+                                        : `Đã THU HỒI quyền đồng bộ Firestore của tài khoản "${u.username}" (${u.displayName}).`,
+                                    });
+                                  }}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold transition cursor-pointer ${
+                                    hasSyncRight
+                                      ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-200'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-200 border border-slate-200 dark:border-slate-700'
+                                  }`}
+                                  title="Super Admin: Bấm để cấp hoặc thu hồi quyền đồng bộ lên Firestore"
+                                >
+                                  <Flame className={`w-3 h-3 ${hasSyncRight ? 'text-orange-500 fill-orange-500' : 'text-slate-400'}`} />
+                                  <span>{hasSyncRight ? 'Đã cấp quyền' : 'Cấp quyền'}</span>
+                                </button>
+                              ) : (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                    hasSyncRight
+                                      ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-400'
+                                  }`}
+                                >
+                                  <Flame className={`w-3 h-3 ${hasSyncRight ? 'text-orange-500' : 'text-slate-400'}`} />
+                                  <span>{hasSyncRight ? 'Được phép' : 'Chưa cấp'}</span>
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-2.5 text-right">
+                              {editingUserId === u.id ? (
+                                <div className="flex items-center justify-end gap-1">
+                                  <input
+                                    type="text"
+                                    placeholder="MK mới..."
+                                    value={resetPassInput}
+                                    onChange={(e) => setResetPassInput(e.target.value)}
+                                    className="w-24 px-1.5 py-0.5 text-xs bg-slate-50 dark:bg-slate-900 border rounded"
+                                  />
+                                  <button
+                                    onClick={() => {
+                                      if (!resetPassInput.trim()) {
+                                        setStatusNotice({ type: 'error', text: 'Vui lòng nhập mật khẩu mới cần reset!' });
+                                        return;
+                                      }
+                                      onSaveUser({ ...u, password: resetPassInput.trim() });
+                                      setEditingUserId(null);
+                                      setResetPassInput('');
+                                      setStatusNotice({
+                                        type: 'success',
+                                        text: `Đã đổi mật khẩu cho tài khoản "${u.username}" thành công!`,
+                                      });
+                                    }}
+                                    className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[11px] font-bold cursor-pointer"
+                                  >
+                                    Lưu
+                                  </button>
+                                  <button onClick={() => setEditingUserId(null)} className="text-slate-400 p-1 cursor-pointer">✕</button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <button
+                                    onClick={() => { setEditingUserId(u.id); setResetPassInput(''); }}
+                                    className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 rounded-lg text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                                  >
+                                    Reset MK
+                                  </button>
+                                  {u.username !== 'admin' && !uIsSuper && (
+                                    <button
+                                      onClick={() => onDeleteUser(u.id)}
+                                      className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                      title="Xóa tài khoản"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                   </tbody>
                 </table>
               </div>

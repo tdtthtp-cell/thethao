@@ -20,8 +20,11 @@ import {
   INITIAL_SPORTS,
   INITIAL_TEAMS,
   INITIAL_USER_ACCOUNTS,
+  SUPER_ADMIN_EMAIL,
+  canUserSyncFirestore,
   computeSetMatchTournamentPoints,
   getEffectiveSetPointRules,
+  isSuperAdminUser,
   loadTournamentState,
   saveTournamentState,
 } from './services/initialData';
@@ -48,6 +51,8 @@ import {
   deleteUserFromFirestore,
   syncAuditLogToFirestore,
   clearAllAuditLogsFromFirestore,
+  setFirestoreWritePermission,
+  syncFullTournamentToFirestore,
 } from './services/firestoreSync';
 import { subscribeToSync, broadcastTournamentUpdate } from './services/notifications';
 import { playScoreChime } from './services/sound';
@@ -64,6 +69,7 @@ import { MatchEditModal } from './components/MatchEditModal';
 import { MatchMinutesModal } from './components/MatchMinutesModal';
 import { ReportsModal } from './components/ReportsModal';
 import { AuditLogModal } from './components/AuditLogModal';
+import { TournamentFileModal } from './components/TournamentFileModal';
 
 import { TabOverview } from './components/TabOverview';
 import { TabTeams } from './components/TabTeams';
@@ -99,9 +105,19 @@ export default function App() {
       if (typeof window !== 'undefined') {
         const saved = localStorage.getItem('sport_tournament_active_user');
         if (saved) {
-          const parsed = JSON.parse(saved);
+          const parsed = JSON.parse(saved) as UserProfile;
           if (parsed && parsed.role && parsed.role !== 'viewer') {
-            return parsed;
+            const isSuper = isSuperAdminUser(parsed);
+            const enriched: UserProfile = {
+              ...parsed,
+              role: isSuper ? 'admin' : parsed.role,
+              isSuperAdmin: isSuper,
+              canSyncFirestore: isSuper || Boolean(parsed.canSyncFirestore),
+              title: isSuper
+                ? 'Super Admin (Toàn quyền hệ thống & Đồng bộ Firestore)'
+                : parsed.title,
+            };
+            return enriched;
           }
         }
       }
@@ -111,10 +127,35 @@ export default function App() {
     return DEFAULT_GUEST_USER;
   });
 
+  // Determine if current user has Firestore sync permission (Super Admin or delegated by Super Admin)
+  const canSyncFirestore = useMemo(
+    () => canUserSyncFirestore(currentUser, users),
+    [currentUser, users]
+  );
+
+  // Immediately synchronize module-level Firestore write gate
+  setFirestoreWritePermission(canSyncFirestore);
+
+  useEffect(() => {
+    setFirestoreWritePermission(canSyncFirestore);
+  }, [canSyncFirestore]);
+
   const handleLogin = (profile: UserProfile) => {
-    setCurrentUser(profile);
+    const isSuper = isSuperAdminUser(profile);
+    const allowedSync = isSuper || canUserSyncFirestore(profile, users);
+    const enrichedProfile: UserProfile = {
+      ...profile,
+      role: isSuper ? 'admin' : profile.role,
+      isSuperAdmin: isSuper,
+      canSyncFirestore: allowedSync,
+      title: isSuper
+        ? 'Super Admin (Toàn quyền hệ thống & Đồng bộ Firestore)'
+        : profile.title,
+    };
+    setFirestoreWritePermission(allowedSync);
+    setCurrentUser(enrichedProfile);
     try {
-      localStorage.setItem('sport_tournament_active_user', JSON.stringify(profile));
+      localStorage.setItem('sport_tournament_active_user', JSON.stringify(enrichedProfile));
     } catch {
       // ignore
     }
@@ -148,6 +189,10 @@ export default function App() {
   const [isAthleteExcelImportOpen, setIsAthleteExcelImportOpen] = useState(false);
   const [athleteExcelImportTeam, setAthleteExcelImportTeam] = useState<string | undefined>(undefined);
   const [isMatchExcelImportOpen, setIsMatchExcelImportOpen] = useState(false);
+  const [tournamentFileModal, setTournamentFileModal] = useState<{
+    open: boolean;
+    mode: 'save' | 'open';
+  }>({ open: false, mode: 'save' });
 
   const handleOpenAthleteExcelImport = (teamIdOrName?: string) => {
     if (!currentUser || currentUser.role === 'viewer') {
@@ -274,7 +319,18 @@ export default function App() {
         if (remoteNotifs) setNotifications(remoteNotifs);
       },
       onUsersChange: (remoteUsers) => {
-        if (remoteUsers && remoteUsers.length > 0) setUsers(remoteUsers);
+        if (remoteUsers && remoteUsers.length > 0) {
+          const normalized = remoteUsers.map((u) =>
+            isSuperAdminUser(u)
+              ? { ...u, role: 'admin' as const, isSuperAdmin: true, canSyncFirestore: true }
+              : u
+          );
+          if (!normalized.some((u) => isSuperAdminUser(u))) {
+            const superDefault = INITIAL_USER_ACCOUNTS.find((u) => isSuperAdminUser(u));
+            if (superDefault) normalized.unshift(superDefault);
+          }
+          setUsers(normalized);
+        }
       },
       onAuditLogsChange: (remoteLogs) => {
         if (remoteLogs) setAuditLogs(remoteLogs);
@@ -1765,21 +1821,123 @@ export default function App() {
 
   // Handlers for Users
   const handleSaveUser = (userAcc: UserAccount) => {
+    const normalizedAcc: UserAccount = isSuperAdminUser(userAcc)
+      ? { ...userAcc, role: 'admin', isSuperAdmin: true, canSyncFirestore: true }
+      : userAcc;
+
     setUsers((prev) => {
-      const idx = prev.findIndex((u) => u.id === userAcc.id);
+      const idx = prev.findIndex((u) => u.id === normalizedAcc.id);
       if (idx >= 0) {
         const next = [...prev];
-        next[idx] = userAcc;
+        next[idx] = normalizedAcc;
         return next;
       }
-      return [...prev, userAcc];
+      return [...prev, normalizedAcc];
     });
-    syncUserToFirestore(userAcc);
+    syncUserToFirestore(normalizedAcc);
+
+    // If updated user matches currently logged in user, sync their session permissions immediately
+    if (
+      currentUser &&
+      (currentUser.username?.toLowerCase() === normalizedAcc.username.toLowerCase() ||
+        (currentUser.email &&
+          normalizedAcc.email &&
+          currentUser.email.toLowerCase() === normalizedAcc.email.toLowerCase()))
+    ) {
+      const updatedProfile: UserProfile = {
+        ...currentUser,
+        isSuperAdmin: Boolean(normalizedAcc.isSuperAdmin),
+        canSyncFirestore: Boolean(normalizedAcc.isSuperAdmin || normalizedAcc.canSyncFirestore),
+      };
+      setCurrentUser(updatedProfile);
+      try {
+        localStorage.setItem('sport_tournament_active_user', JSON.stringify(updatedProfile));
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const handleDeleteUser = (userId: string) => {
+    const target = users.find((u) => u.id === userId);
+    if (target && isSuperAdminUser(target)) {
+      alert(`Không thể xóa tài khoản Super Admin (${SUPER_ADMIN_EMAIL})!`);
+      return;
+    }
     setUsers((prev) => prev.filter((u) => u.id !== userId));
     deleteUserFromFirestore(userId);
+  };
+
+  // Load a separate tournament from a *.json file
+  const handleLoadTournamentFromFile = async (
+    restored: {
+      config?: TournamentConfig;
+      sports?: Sport[];
+      teams?: Team[];
+      athletes?: Athlete[];
+      matches?: Match[];
+      auditLogs?: AuditLog[];
+    },
+    syncToFirestoreNow: boolean,
+    fileName?: string
+  ) => {
+    const nextConfig = restored.config ? { ...config, ...restored.config } : config;
+    const nextSports =
+      restored.sports && restored.sports.length > 0 ? restored.sports : sports;
+    const nextTeams = restored.teams || [];
+    const nextAthletes = restored.athletes || [];
+    const nextMatches = restored.matches || [];
+
+    setConfig(nextConfig);
+    setSports(nextSports);
+    setTeams(nextTeams);
+    setAthletes(nextAthletes);
+    setMatches(nextMatches);
+
+    broadcastTournamentUpdate('TOURNAMENT_STATE_UPDATE', {
+      config: nextConfig,
+      sports: nextSports,
+      teams: nextTeams,
+      athletes: nextAthletes,
+      matches: nextMatches,
+    });
+
+    if (syncToFirestoreNow && canSyncFirestore) {
+      await syncFullTournamentToFirestore({
+        config: nextConfig,
+        sports: nextSports,
+        teams: nextTeams,
+        athletes: nextAthletes,
+        matches: nextMatches,
+      });
+    }
+
+    logAuditAction(
+      'import',
+      'config',
+      nextConfig.tournamentName || fileName || 'Giải đấu (.json)',
+      `Mở tệp giải đấu riêng biệt "${fileName || 'tournament.json'}" (${nextTeams.length} đội, ${nextAthletes.length} VĐV, ${nextMatches.length} trận đấu)${
+        syncToFirestoreNow && canSyncFirestore ? ' và đồng bộ lên Cloud Firestore' : ''
+      }`
+    );
+  };
+
+  // Manual full sync of current tournament to Firestore (Super Admin or authorized users only)
+  const handleSyncCurrentTournamentToFirestore = async (): Promise<void> => {
+    if (!canSyncFirestore) return;
+    await syncFullTournamentToFirestore({
+      config,
+      sports,
+      teams,
+      athletes,
+      matches,
+    });
+    logAuditAction(
+      'update',
+      'config',
+      config.tournamentName,
+      `Đồng bộ toàn bộ dữ liệu giải đấu "${config.tournamentName}" lên Cloud Firestore`
+    );
   };
 
   // Reset Demo Data
@@ -1845,6 +2003,8 @@ export default function App() {
           handleUpdateConfig((prev) => ({ ...prev, themeColor: col }));
         }}
         syncStatus={syncStatus}
+        canSyncFirestore={canSyncFirestore}
+        onOpenTournamentFile={(mode) => setTournamentFileModal({ open: true, mode })}
         onLogout={handleLogout}
       />
 
@@ -2245,6 +2405,27 @@ export default function App() {
         onClearLogs={handleClearAllAuditLogs}
         onOpenLogin={() => {
           setIsAuditLogOpen(false);
+          setIsAuthOpen(true);
+        }}
+      />
+
+      {/* 11. Save / Open Individual Tournament File (*.json) & Firestore Sync Modal */}
+      <TournamentFileModal
+        isOpen={tournamentFileModal.open}
+        initialMode={tournamentFileModal.mode}
+        onClose={() => setTournamentFileModal((prev) => ({ ...prev, open: false }))}
+        config={config}
+        sports={sports}
+        teams={teams}
+        athletes={athletes}
+        matches={matches}
+        auditLogs={auditLogs}
+        currentUser={currentUser}
+        users={users}
+        onLoadTournamentData={handleLoadTournamentFromFile}
+        onSyncCurrentToFirestore={handleSyncCurrentTournamentToFirestore}
+        onOpenAuth={() => {
+          setTournamentFileModal((prev) => ({ ...prev, open: false }));
           setIsAuthOpen(true);
         }}
       />

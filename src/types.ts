@@ -8,6 +8,8 @@ export interface UserProfile {
   email?: string;
   avatarUrl?: string;
   authProvider?: 'local' | 'google';
+  isSuperAdmin?: boolean;
+  canSyncFirestore?: boolean;
   assignedSports?: string[]; // IDs of sports assigned to this referee/secretary (e.g. ['badminton'])
   assignedCategories?: string[]; // IDs or names of categories assigned (e.g. ['Đơn nam', 'Đôi nam nữ'])
 }
@@ -20,6 +22,8 @@ export interface UserAccount {
   role: UserRole;
   title: string;
   email?: string;
+  isSuperAdmin?: boolean;
+  canSyncFirestore?: boolean;
   securityQuestion?: string;
   securityAnswer?: string;
   createdAt: string;

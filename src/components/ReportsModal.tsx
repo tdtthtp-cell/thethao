@@ -54,6 +54,9 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
   const [selectedMatchId, setSelectedMatchId] = useState<string>(matches[0]?.id || '');
   const [encryptPassword, setEncryptPassword] = useState('');
   const [decryptPassword, setDecryptPassword] = useState('');
+  const [customJsonFileName, setCustomJsonFileName] = useState(
+    () => config.tournamentName || 'Hoi_Thao_20_11'
+  );
   const [notice, setNotice] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   if (!isOpen) return null;
@@ -114,8 +117,33 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
 
   const handleExportJson = () => {
     const fullData = { config, teams, athletes, matches, timestamp: new Date().toISOString() };
-    exportTournamentBackupJSON(fullData);
-    setNotice({ text: 'Đã tải tệp sao lưu JSON.', type: 'success' });
+    const finalName = customJsonFileName.trim() || config.tournamentName || 'Giai_Dau';
+    exportTournamentBackupJSON(fullData, finalName);
+    setNotice({
+      text: `Đã lưu tệp giải đấu "${finalName.endsWith('.json') ? finalName : `${finalName}.json`}" thành công!`,
+      type: 'success',
+    });
+  };
+
+  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object' || (!parsed.config && !parsed.teams && !parsed.matches)) {
+        setNotice({ text: 'Tệp JSON không hợp lệ hoặc không chứa dữ liệu giải đấu!', type: 'error' });
+        return;
+      }
+      if (onRestoreState) {
+        onRestoreState(parsed);
+        setNotice({ text: `Đã mở giải đấu từ tệp "${file.name}" thành công!`, type: 'success' });
+      }
+    } catch (err) {
+      console.error(err);
+      setNotice({ text: 'Lỗi khi mở tệp JSON giải đấu!', type: 'error' });
+    }
+    e.target.value = '';
   };
 
   const handleExportEncrypted = async () => {
@@ -679,23 +707,42 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                   </button>
                 </div>
 
-                {/* JSON Backup */}
-                <div className="p-4 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+                {/* JSON Save & Open per tournament */}
+                <div className="p-4 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2.5">
                   <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
                     <FileText className="w-4 h-4 text-sky-600" />
-                    <span>Sao Lưu Dữ Liệu Nhanh (JSON)</span>
+                    <span>Lưu & Mở Giải Đấu Riêng Biệt (*.json)</span>
                   </div>
-                  <p className="text-xs text-slate-500">
-                    Lưu trữ toàn bộ cấu hình, danh sách đội, vận động viên và lịch thi đấu thành một tệp văn bản nhẹ.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleExportJson}
-                    className="w-full py-2.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-xs cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Tải Tệp JSON Backup</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={customJsonFileName}
+                      onChange={(e) => setCustomJsonFileName(e.target.value)}
+                      placeholder="Tên tệp giải đấu..."
+                      className="flex-1 px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg outline-none font-semibold"
+                    />
+                    <span className="text-xs font-mono font-bold text-slate-500">.json</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleExportJson}
+                      className="py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Lưu (*.json)</span>
+                    </button>
+                    <label className="py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Mở (*.json)</span>
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        onChange={handleImportJson}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
                 </div>
               </div>
 

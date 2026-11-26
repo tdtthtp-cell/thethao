@@ -11,9 +11,12 @@ import {
   AlertCircle,
   HelpCircle,
   UserCheck,
+  Crown,
+  Flame,
 } from 'lucide-react';
 import { UserAccount, UserProfile, UserRole } from '../types';
 import { googleSignIn, logoutGoogle } from '../services/firebaseAuth';
+import { isSuperAdminUser } from '../services/initialData';
 
 const GoogleIcon = () => (
   <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
@@ -81,10 +84,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [newAccRole, setNewAccRole] = useState<UserRole>('referee');
   const [newAccPassword, setNewAccPassword] = useState('');
   const [newAccEmail, setNewAccEmail] = useState('');
+  const [newAccCanSyncFirestore, setNewAccCanSyncFirestore] = useState(false);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [resetPassInput, setResetPassInput] = useState('');
 
   const isAdmin = currentUser.role === 'admin';
+  const isSuperAdmin = isSuperAdminUser(currentUser);
 
   // 1. Initiate Google Login confirmation prompt
   const handleOpenGoogleConfirm = (e?: React.FormEvent) => {
@@ -111,16 +116,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       if (result && result.user) {
         const email = result.user.email || targetEmail;
         const name = result.user.displayName || email.split('@')[0];
+        const isSuper = isSuperAdminUser({ email, username: email });
+        const matchedAcc = users.find(
+          (u) =>
+            u.username.toLowerCase() === email.toLowerCase() ||
+            (u.email || '').toLowerCase() === email.toLowerCase()
+        );
         onLogin({
           role: 'admin',
           username: email,
           displayName: name,
-          title: 'Trưởng Ban Tổ Chức (Xác thực Google)',
+          title: isSuper
+            ? 'Super Admin (Toàn quyền hệ thống & Đồng bộ Firestore)'
+            : 'Trưởng Ban Tổ Chức (Xác thực Google)',
           email: email,
           avatarUrl: result.user.photoURL || undefined,
           authProvider: 'google',
+          isSuperAdmin: isSuper,
+          canSyncFirestore: isSuper || Boolean(matchedAcc?.canSyncFirestore),
         });
-        setSuccessMsg(`Xác nhận đăng nhập Google thành công: ${email}`);
+        setSuccessMsg(
+          isSuper
+            ? `Đăng nhập Super Admin thành công: ${email}`
+            : `Xác nhận đăng nhập Google thành công: ${email}`
+        );
         setTimeout(() => onClose(), 400);
         return;
       }
@@ -129,17 +148,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
 
     // Seamless verification for confirmed Gmail in AI Studio environment
-    const displayName = targetEmail.split('@')[0];
+    const isSuper = isSuperAdminUser({ email: targetEmail, username: targetEmail });
+    const matchedAcc = users.find(
+      (u) =>
+        u.username.toLowerCase() === targetEmail.toLowerCase() ||
+        (u.email || '').toLowerCase() === targetEmail.toLowerCase()
+    );
+    const displayName = matchedAcc?.displayName || targetEmail.split('@')[0];
     onLogin({
       role: 'admin',
       username: targetEmail,
       displayName: displayName,
-      title: 'Trưởng Ban Tổ Chức (Xác thực Google)',
+      title: isSuper
+        ? 'Super Admin (Toàn quyền hệ thống & Đồng bộ Firestore)'
+        : 'Trưởng Ban Tổ Chức (Xác thực Google)',
       email: targetEmail,
       authProvider: 'google',
+      isSuperAdmin: isSuper,
+      canSyncFirestore: isSuper || Boolean(matchedAcc?.canSyncFirestore),
     });
 
-    setSuccessMsg(`Đã xác nhận đăng nhập bằng tài khoản Gmail: ${targetEmail}`);
+    setSuccessMsg(
+      isSuper
+        ? `Đã xác nhận đăng nhập quyền Super Admin: ${targetEmail}`
+        : `Đã xác nhận đăng nhập bằng tài khoản Gmail: ${targetEmail}`
+    );
     setTimeout(() => onClose(), 400);
     setIsGoogleLoading(false);
   };
@@ -154,27 +187,38 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     // Fallback for initial admin
     if (trimmedUser === 'admin' && (trimmedPass === 'admin230876' || trimmedPass === 'admin')) {
+      const adminAcc = users.find((u) => u.username.toLowerCase() === 'admin');
       onLogin({
         role: 'admin',
         username: 'admin',
         displayName: 'admin',
         title: 'Trưởng Ban Tổ Chức (Toàn quyền)',
+        isSuperAdmin: false,
+        canSyncFirestore: Boolean(adminAcc?.canSyncFirestore),
       });
       onClose();
       return;
     }
 
     const matched = users.find(
-      (u) => u.username.toLowerCase() === trimmedUser.toLowerCase() && u.password === trimmedPass
+      (u) =>
+        (u.username.toLowerCase() === trimmedUser.toLowerCase() ||
+          (u.email && u.email.toLowerCase() === trimmedUser.toLowerCase())) &&
+        u.password === trimmedPass
     );
 
     if (matched) {
+      const isSuper = isSuperAdminUser(matched);
       onLogin({
-        role: matched.role,
+        role: isSuper ? 'admin' : matched.role,
         username: matched.username,
         displayName: matched.username === 'admin' ? 'admin' : matched.displayName,
-        title: matched.title || matched.role,
+        title: isSuper
+          ? 'Super Admin (Toàn quyền hệ thống & Đồng bộ Firestore)'
+          : matched.title || matched.role,
         email: matched.email,
+        isSuperAdmin: isSuper,
+        canSyncFirestore: isSuper || Boolean(matched.canSyncFirestore),
       });
       onClose();
     } else {
@@ -271,6 +315,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       securityQuestion: 'Trường THPT bạn công tác là gì?',
       securityAnswer: 'Huỳnh Tấn Phát',
       createdAt: new Date().toISOString().slice(0, 10),
+      canSyncFirestore: isSuperAdmin ? newAccCanSyncFirestore : false,
     };
 
     onSaveUser(newAcc);
@@ -278,6 +323,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setNewAccDisplayName('');
     setNewAccPassword('');
     setNewAccEmail('');
+    setNewAccCanSyncFirestore(false);
     alert('Đã cấp tài khoản và phân quyền thành công!');
   };
 
@@ -817,6 +863,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
+              {isSuperAdmin && (
+                <label className="flex items-center gap-2 p-2.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 rounded-xl cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newAccCanSyncFirestore}
+                    onChange={(e) => setNewAccCanSyncFirestore(e.target.checked)}
+                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                  />
+                  <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                    <Flame className="w-3.5 h-3.5 text-orange-500" />
+                    <span>Cấp quyền đồng bộ dữ liệu lên Cloud Firestore (Chỉ Super Admin phân quyền)</span>
+                  </div>
+                </label>
+              )}
+
               <button
                 type="submit"
                 className="w-full py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl transition cursor-pointer"
@@ -825,10 +886,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </button>
             </form>
 
-            {/* Existing Users Table with Role and Reset Password */}
+            {/* Existing Users Table with Role, Firestore Sync Permission and Reset Password */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs font-bold uppercase text-slate-700 dark:text-slate-300">
-                <span>Danh Sách Người Dùng & Quản Trị Mật Khẩu</span>
+                <span>Danh Sách Người Dùng & Phân Quyền Đồng Bộ Firestore</span>
                 <span className="font-mono text-sky-600 dark:text-sky-400 font-bold lowercase text-[11px]">
                   {users.length}/30 tài khoản
                 </span>
@@ -840,82 +901,134 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <th className="p-2.5">Tài Khoản</th>
                       <th className="p-2.5">Họ Tên</th>
                       <th className="p-2.5">Vai Trò</th>
+                      <th className="p-2.5 text-center">Quyền Firestore</th>
                       <th className="p-2.5 text-right">Reset Mật Khẩu / Xóa</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {users.map((u) => (
-                      <tr key={u.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
-                        <td className="p-2.5 font-bold font-mono text-sky-600 dark:text-sky-400">
-                          {u.username}
-                        </td>
-                        <td className="p-2.5 font-semibold text-slate-800 dark:text-slate-200">
-                          {u.displayName}
-                        </td>
-                        <td className="p-2.5">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              u.role === 'admin'
-                                ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                                : u.role === 'referee'
-                                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                                : u.role === 'secretary'
-                                ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600'
-                            }`}
-                          >
-                            {u.role.toUpperCase()}
-                          </span>
-                        </td>
-                        <td className="p-2.5 text-right">
-                          {editingUserId === u.id ? (
-                            <div className="flex items-center justify-end gap-1">
-                              <input
-                                type="text"
-                                placeholder="MK mới..."
-                                value={resetPassInput}
-                                onChange={(e) => setResetPassInput(e.target.value)}
-                                className="w-24 px-1.5 py-0.5 text-xs bg-slate-50 dark:bg-slate-900 border rounded"
-                              />
-                              <button
-                                onClick={() => handleAdminResetPassword(u)}
-                                className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[11px] font-bold cursor-pointer"
-                              >
-                                Lưu
-                              </button>
-                              <button
-                                onClick={() => setEditingUserId(null)}
-                                className="text-slate-400 p-1 cursor-pointer"
-                              >
-                                ✕
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                onClick={() => {
-                                  setEditingUserId(u.id);
-                                  setResetPassInput('');
-                                }}
-                                className="px-2 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 rounded text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
-                                title="Reset mật khẩu"
-                              >
-                                Reset MK
-                              </button>
-                              {u.username !== 'admin' && (
-                                <button
-                                  onClick={() => onDeleteUser(u.id)}
-                                  className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                                  title="Xóa tài khoản"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                    {users.map((u) => {
+                      const uIsSuper = isSuperAdminUser(u);
+                      const hasSyncRight = uIsSuper || Boolean(u.canSyncFirestore);
+                      return (
+                        <tr key={u.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
+                          <td className="p-2.5 font-bold font-mono text-sky-600 dark:text-sky-400">
+                            <div className="flex items-center gap-1">
+                              <span>{u.username}</span>
+                              {uIsSuper && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] font-black uppercase inline-flex items-center gap-0.5">
+                                  <Crown className="w-2.5 h-2.5" />
+                                  Super Admin
+                                </span>
                               )}
                             </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="p-2.5 font-semibold text-slate-800 dark:text-slate-200">
+                            {u.displayName}
+                          </td>
+                          <td className="p-2.5">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                uIsSuper
+                                  ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
+                                  : u.role === 'admin'
+                                  ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                                  : u.role === 'referee'
+                                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                  : u.role === 'secretary'
+                                  ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600'
+                              }`}
+                            >
+                              {uIsSuper ? 'SUPER ADMIN' : u.role.toUpperCase()}
+                            </span>
+                          </td>
+                          <td className="p-2.5 text-center">
+                            {uIsSuper ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 text-[10px] font-bold">
+                                <Flame className="w-3 h-3 text-orange-500 fill-orange-500" />
+                                Mặc định
+                              </span>
+                            ) : isSuperAdmin ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSaveUser({
+                                    ...u,
+                                    canSyncFirestore: !u.canSyncFirestore,
+                                  })
+                                }
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold transition cursor-pointer ${
+                                  hasSyncRight
+                                    ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-200 border border-slate-200 dark:border-slate-700'
+                                }`}
+                                title="Bấm để cấp hoặc thu hồi quyền đồng bộ Firestore"
+                              >
+                                <Flame className={`w-3 h-3 ${hasSyncRight ? 'text-orange-500 fill-orange-500' : 'text-slate-400'}`} />
+                                <span>{hasSyncRight ? 'Đã cấp quyền' : 'Chưa cấp'}</span>
+                              </button>
+                            ) : (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  hasSyncRight
+                                    ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {hasSyncRight ? 'Được phép' : 'Không'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-2.5 text-right">
+                            {editingUserId === u.id ? (
+                              <div className="flex items-center justify-end gap-1">
+                                <input
+                                  type="text"
+                                  placeholder="MK mới..."
+                                  value={resetPassInput}
+                                  onChange={(e) => setResetPassInput(e.target.value)}
+                                  className="w-24 px-1.5 py-0.5 text-xs bg-slate-50 dark:bg-slate-900 border rounded"
+                                />
+                                <button
+                                  onClick={() => handleAdminResetPassword(u)}
+                                  className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[11px] font-bold cursor-pointer"
+                                >
+                                  Lưu
+                                </button>
+                                <button
+                                  onClick={() => setEditingUserId(null)}
+                                  className="text-slate-400 p-1 cursor-pointer"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  onClick={() => {
+                                    setEditingUserId(u.id);
+                                    setResetPassInput('');
+                                  }}
+                                  className="px-2 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 rounded text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+                                  title="Reset mật khẩu"
+                                >
+                                  Reset MK
+                                </button>
+                                {u.username !== 'admin' && !uIsSuper && (
+                                  <button
+                                    onClick={() => onDeleteUser(u.id)}
+                                    className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                    title="Xóa tài khoản"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

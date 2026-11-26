@@ -770,15 +770,29 @@ export function exportScheduleToWord(
 }
 
 /**
- * Export full tournament state into unencrypted JSON
+ * Export full tournament state into unencrypted JSON with customizable filename
  */
-export function exportTournamentBackupJSON(data: unknown) {
+export function exportTournamentBackupJSON(data: unknown, customFileName?: string) {
   const jsonStr = JSON.stringify(data, null, 2);
   const blob = new Blob([jsonStr], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `Backup_GiaiDau_${new Date().toISOString().slice(0, 10)}.json`;
+
+  let finalName = (customFileName || '').trim();
+  if (!finalName) {
+    const cfg = (data as { config?: TournamentConfig })?.config;
+    finalName = cfg?.tournamentName
+      ? cfg.tournamentName.trim()
+      : `GiaiDau_${new Date().toISOString().slice(0, 10)}`;
+  }
+  // Remove illegal filesystem characters (\ / : * ? " < > |) while preserving Vietnamese characters, spaces, dots, hyphens
+  finalName = finalName.replace(/[\\/:*?"<>|]/g, '_').trim();
+  if (!finalName.toLowerCase().endsWith('.json')) {
+    finalName += '.json';
+  }
+
+  a.download = finalName;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

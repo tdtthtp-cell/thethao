@@ -259,11 +259,44 @@ export const INITIAL_SPORTS: Sport[] = [
   },
 ];
 
+export const SUPER_ADMIN_EMAIL = 'tdtt.htp@gmail.com';
+
+export function isSuperAdminUser(
+  user?: { email?: string; username?: string; isSuperAdmin?: boolean } | null
+): boolean {
+  if (!user) return false;
+  if (user.isSuperAdmin) return true;
+  const email = (user.email || '').trim().toLowerCase();
+  const username = (user.username || '').trim().toLowerCase();
+  return email === SUPER_ADMIN_EMAIL || username === SUPER_ADMIN_EMAIL;
+}
+
+export function canUserSyncFirestore(
+  user?: UserProfile | null,
+  usersList?: UserAccount[]
+): boolean {
+  if (!user || user.role === 'viewer') return false;
+  if (isSuperAdminUser(user)) return true;
+  if (usersList && usersList.length > 0) {
+    const matched = usersList.find(
+      (u) =>
+        (u.username && user.username && u.username.toLowerCase() === user.username.toLowerCase()) ||
+        (u.email && user.email && u.email.toLowerCase() === user.email.toLowerCase())
+    );
+    if (matched) {
+      return Boolean(matched.canSyncFirestore || isSuperAdminUser(matched));
+    }
+  }
+  return Boolean(user.canSyncFirestore);
+}
+
 export const DEFAULT_GUEST_USER: UserProfile = {
   role: 'viewer',
   username: '',
   displayName: 'Khách xem',
   title: 'Chưa đăng nhập',
+  isSuperAdmin: false,
+  canSyncFirestore: false,
 };
 
 export const DEFAULT_VENUES: VenueConfig[] = [
@@ -304,13 +337,29 @@ export const DEFAULT_CONFIG: TournamentConfig = {
 
 export const INITIAL_USER_ACCOUNTS: UserAccount[] = [
   {
+    id: 'U_SUPER_ADMIN',
+    username: 'tdtt.htp@gmail.com',
+    password: 'admin230876',
+    displayName: 'Super Admin (tdtt.htp@gmail.com)',
+    role: 'admin',
+    title: 'Super Admin (Toàn quyền hệ thống & Đồng bộ Firestore)',
+    email: 'tdtt.htp@gmail.com',
+    isSuperAdmin: true,
+    canSyncFirestore: true,
+    securityQuestion: 'Trường THPT bạn công tác là gì?',
+    securityAnswer: 'Huỳnh Tấn Phát',
+    createdAt: `${CURRENT_YEAR}-10-01`,
+  },
+  {
     id: 'U_ADMIN',
     username: 'admin',
     password: 'admin230876',
     displayName: 'admin',
     role: 'admin',
-    title: 'Ban Tổ Chức (Toàn quyền quản trị)',
+    title: 'Ban Tổ Chức (Quản trị giải đấu)',
     email: 'admin@huynhtanphat.edu.vn',
+    isSuperAdmin: false,
+    canSyncFirestore: false,
     securityQuestion: 'Trường THPT bạn công tác là gì?',
     securityAnswer: 'Huỳnh Tấn Phát',
     createdAt: `${CURRENT_YEAR}-10-01`,
@@ -322,6 +371,8 @@ export const INITIAL_USER_ACCOUNTS: UserAccount[] = [
     displayName: 'Thầy Nguyễn Văn Nam',
     role: 'referee',
     title: 'Trọng tài Cầu Lông (Đơn & Đôi nam)',
+    isSuperAdmin: false,
+    canSyncFirestore: false,
     assignedSports: ['badminton'],
     assignedCategories: ['Đơn nam', 'Đôi nam'],
     createdAt: `${CURRENT_YEAR}-10-05`,
@@ -333,6 +384,8 @@ export const INITIAL_USER_ACCOUNTS: UserAccount[] = [
     displayName: 'Cô Trần Thị Thu Hồng',
     role: 'secretary',
     title: 'Thư ký Bóng Chuyền',
+    isSuperAdmin: false,
+    canSyncFirestore: false,
     assignedSports: ['volleyball'],
     assignedCategories: ['Nam', 'Nữ'],
     createdAt: `${CURRENT_YEAR}-10-05`,
@@ -402,9 +455,26 @@ export function loadTournamentState() {
       const rawUsers: UserAccount[] = Array.isArray(parsed.users) ? parsed.users : [];
       const cleanUsers = rawUsers
         .filter((u) => !LEGACY_MOCK_USER_IDS.has(u.id))
-        .map((u: UserAccount) =>
-          u.username === 'admin' ? { ...u, displayName: 'admin' } : u
-        );
+        .map((u: UserAccount) => {
+          if (isSuperAdminUser(u)) {
+            return {
+              ...u,
+              role: 'admin' as const,
+              isSuperAdmin: true,
+              canSyncFirestore: true,
+              title: 'Super Admin (Toàn quyền hệ thống & Đồng bộ Firestore)',
+            };
+          }
+          return u.username === 'admin' ? { ...u, displayName: 'admin' } : u;
+        });
+
+      const hasSuperAdmin = cleanUsers.some((u) => isSuperAdminUser(u));
+      const finalUsers =
+        cleanUsers.length > 0
+          ? hasSuperAdmin
+            ? cleanUsers
+            : [INITIAL_USER_ACCOUNTS[0], ...cleanUsers]
+          : INITIAL_USER_ACCOUNTS;
 
       return {
         config: {
@@ -418,7 +488,7 @@ export function loadTournamentState() {
         teams: cleanTeams,
         athletes: cleanAthletes,
         matches: cleanMatches,
-        users: cleanUsers.length > 0 ? cleanUsers : INITIAL_USER_ACCOUNTS,
+        users: finalUsers,
         notifications: Array.isArray(parsed.notifications) ? parsed.notifications : INITIAL_NOTIFICATIONS,
         auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       };
