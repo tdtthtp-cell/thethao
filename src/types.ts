@@ -44,6 +44,7 @@ export type RankingCriterionRule =
   | 'point_ratio'
   | 'points_scored'
   | 'points_conceded'
+  | 'buchholz'
   | 'custom';
 
 export type RankingCriterionType = RankingCriterionRule | string;
@@ -58,7 +59,16 @@ export interface RankingCriterionConfig {
   description?: string;
 }
 
-export type SportType = 'volleyball' | 'badminton' | 'tabletennis' | 'football' | 'shuttlecock' | string;
+export type SportType =
+  | 'volleyball'
+  | 'badminton'
+  | 'tabletennis'
+  | 'football'
+  | 'shuttlecock'
+  | 'tugofwar'
+  | 'xiangqi'
+  | 'chess'
+  | string;
 
 export interface SportCategory {
   id: string;
@@ -191,6 +201,11 @@ export interface Match {
   refereeName: string;
   secretaryName: string;
   notes?: string;
+  groupName?: string; // Canonical group/category bucket for standings when stage is "Ván 1", "Ván 2"...
+  roundNumber?: number; // Round number in Swiss / Berger chess scheduling (1, 2, 3...)
+  boardNumber?: number; // Board number in chess/xiangqi (1, 2, 3...)
+  schedulingFormat?: 'swiss' | 'round_robin' | 'knockout';
+  isBye?: boolean; // True when player receives a Bye in Swiss round with odd participant count
   createdBy?: string;
   createdAt?: string;
   lastUpdatedBy?: string;
@@ -237,6 +252,7 @@ export interface StandingItem {
   setsLost: number;
   ptsFor: number;
   ptsAgainst: number;
+  buchholz?: number;
   form: ('W' | 'D' | 'L')[];
 }
 

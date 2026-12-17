@@ -1,7 +1,12 @@
 import * as XLSX from 'xlsx';
 import { Athlete, Match, StandingItem, Team, TournamentConfig } from '../types';
 import { encryptFullDataPackage, decryptFullDataPackage } from './crypto';
-import { computeSetMatchTournamentPoints, getEffectiveSetPointRules } from './initialData';
+import {
+  computeSetMatchTournamentPoints,
+  getEffectiveSetPointRules,
+  getMindSportSideLabels,
+  isMindSport,
+} from './initialData';
 
 /**
  * Export full tournament workbook to Excel (.xlsx)
@@ -80,11 +85,16 @@ export function exportTournamentToExcel(
   ];
 
   matches.forEach((m) => {
-    const isFootball = config.activeSportId === 'football';
+    const isFootball = (m.sportId || config.activeSportId) === 'football';
+    const isChess = isMindSport(m.sportId || config.activeSportId);
     let scoreDisplay = '';
     let details = '';
 
-    if (isFootball) {
+    if (isChess) {
+      scoreDisplay = `${m.scores.set1.home} - ${m.scores.set1.away}`;
+      const sides = getMindSportSideLabels(m.sportId || config.activeSportId);
+      details = m.isBye ? 'Miễn đấu (Bye)' : `${sides.homeShort} vs ${sides.awayShort}`;
+    } else if (isFootball) {
       scoreDisplay = `${m.scores.set1.home} - ${m.scores.set1.away}`;
       if (m.scores.pen.played) {
         scoreDisplay += ` (Pen: ${m.scores.pen.home}-${m.scores.pen.away})`;
@@ -151,7 +161,53 @@ export function calculateMatchMinutesPoints(
   match: Match,
   config: TournamentConfig
 ): MatchMinutesPointsResult {
-  const isFootball = config.activeSportId === 'football';
+  const isFootball = (match.sportId || config.activeSportId) === 'football';
+  const isChess = isMindSport(match.sportId || config.activeSportId);
+
+  if (isChess) {
+    const s1 = match.scores.set1;
+    const sides = getMindSportSideLabels(match.sportId || config.activeSportId);
+    const hasPlayed = match.status === 'FINISHED' || s1.home > 0 || s1.away > 0;
+    let homePts = 0;
+    let awayPts = 0;
+    let winnerName = '';
+    let loserName = '';
+
+    if (match.isBye) {
+      homePts = 1;
+      winnerName = match.home.name;
+      loserName = 'Miễn đấu (Bye)';
+    } else if (hasPlayed) {
+      if (s1.home > s1.away) {
+        homePts = 1;
+        awayPts = 0;
+        winnerName = match.home.name;
+        loserName = match.away.name;
+      } else if (s1.away > s1.home) {
+        homePts = 0;
+        awayPts = 1;
+        winnerName = match.away.name;
+        loserName = match.home.name;
+      } else {
+        homePts = 0.5;
+        awayPts = 0.5;
+        winnerName = 'Hòa (0.5 - 0.5)';
+        loserName = 'Không có (Hòa)';
+      }
+    }
+
+    return {
+      homeTournamentPts: homePts,
+      awayTournamentPts: awayPts,
+      homeSetsWon: s1.home,
+      awaySetsWon: s1.away,
+      homeTotalScore: s1.home,
+      awayTotalScore: s1.away,
+      noteText: `* Ghi chú: ${sides.homeLabel}: ${match.home.name} (${s1.home}đ) — ${sides.awayLabel}: ${match.away.name} (${s1.away}đ).`,
+      winnerName,
+      loserName,
+    };
+  }
 
   if (isFootball) {
     const s1 = match.scores.set1;
@@ -309,7 +365,9 @@ export function calculateMatchMinutesPoints(
  * Generate official administrative match minutes Word (.doc)
  */
 export function exportMatchMinutesToWord(match: Match, config: TournamentConfig) {
-  const isFootball = config.activeSportId === 'football';
+  const isFootball = (match.sportId || config.activeSportId) === 'football';
+  const isChess = isMindSport(match.sportId || config.activeSportId);
+  const chessSides = getMindSportSideLabels(match.sportId || config.activeSportId);
 
   // Referee & Secretary names with sensible fallbacks
   const refereeName = match.refereeName || config.referee || 'Bồ Công Lâm';
@@ -326,7 +384,26 @@ export function exportMatchMinutesToWord(match: Match, config: TournamentConfig)
   let homeColsHtml = '';
   let awayColsHtml = '';
 
-  if (isFootball) {
+  if (isChess) {
+    tableHeaderColsHtml = `
+      <th style="border: 1px solid #cbd5e1; padding: 10px 12px; text-align: left; width: 34%;">Kỳ thủ / Đội</th>
+      <th style="border: 1px solid #cbd5e1; padding: 10px 8px; text-align: center; width: 22%;">Quân cầm</th>
+      <th style="border: 1px solid #cbd5e1; padding: 10px 8px; text-align: center; width: 14%;">Điểm ván</th>
+      <th style="border: 1px solid #cbd5e1; padding: 10px 12px; text-align: center; width: 30%;">Kết quả chung cuộc</th>
+    `;
+    homeColsHtml = `
+      <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-weight: bold; text-align: left;">${match.home.name}</td>
+      <td style="border: 1px solid #cbd5e1; padding: 10px 8px; text-align: center;">${chessSides.homeLabel}</td>
+      <td style="border: 1px solid #cbd5e1; padding: 10px 8px; text-align: center;">${match.scores.set1.home}</td>
+      <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-weight: bold; text-align: center;">${homeResultDisplay}</td>
+    `;
+    awayColsHtml = `
+      <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-weight: bold; text-align: left;">${match.away.name}</td>
+      <td style="border: 1px solid #cbd5e1; padding: 10px 8px; text-align: center;">${chessSides.awayLabel}</td>
+      <td style="border: 1px solid #cbd5e1; padding: 10px 8px; text-align: center;">${match.scores.set1.away}</td>
+      <td style="border: 1px solid #cbd5e1; padding: 10px 12px; font-weight: bold; text-align: center;">${awayResultDisplay}</td>
+    `;
+  } else if (isFootball) {
     tableHeaderColsHtml = `
       <th style="border: 1px solid #cbd5e1; padding: 10px 12px; text-align: left; width: 32%;">Đội thi đấu</th>
       <th style="border: 1px solid #cbd5e1; padding: 10px 8px; text-align: center; width: 18%;">Hiệp chính</th>

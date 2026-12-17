@@ -18,15 +18,27 @@ import {
   Sparkles,
   Filter,
   Check,
+  Crown,
+  Shuffle as ShuffleIcon,
 } from 'lucide-react';
-import { Match, StandingItem, Team, TournamentConfig, Sport } from '../types';
+import { Athlete, Match, StandingItem, Team, TournamentConfig, Sport } from '../types';
 import { getVenueForGroup, getVenueInfo, sortGroupsByVenue } from '../services/venueService';
+import { getMindSportSideLabels, isMindSport } from '../services/initialData';
+import {
+  athletesToChessParticipants,
+  computeChessStats,
+  detectNextSwissRoundInfo,
+  generateChessRoundRobinMatches,
+  generateSwissRoundMatches,
+  isByeTeam,
+} from '../services/chessScheduler';
 import { ErrorBoundary } from './ErrorBoundary';
 
 interface ScheduleGeneratorModalProps {
   isOpen: boolean;
   onClose: () => void;
   teams: Team[];
+  athletes?: Athlete[];
   matches: Match[];
   config: TournamentConfig;
   sports?: Sport[];
@@ -38,17 +50,42 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
   isOpen,
   onClose,
   teams = [],
+  athletes = [],
   matches = [],
   config,
   sports = [],
   standingsByGroup = {},
   onApplyMatches,
 }) => {
-  const [activeTab, setActiveTab] = useState<'group_stage' | 'knockout_stage'>('group_stage');
+  const safeSportsInit = Array.isArray(sports) ? sports : [];
+  const initialSportObj = safeSportsInit.find((s) => s.id === config?.activeSportId);
+  const [activeTab, setActiveTab] = useState<'group_stage' | 'knockout_stage' | 'chess_xiangqi'>(
+    isMindSport(config?.activeSportId, initialSportObj) ? 'chess_xiangqi' : 'group_stage'
+  );
 
   // Sport & Category Filters inside modal
   const [selectedSportId, setSelectedSportId] = useState<string>(config?.activeSportId || 'ALL');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(config?.activeCategoryId || 'ALL');
+
+  // --- TAB 3: CHESS / XIANGQI CONFIG ---
+  const [chessFormat, setChessFormat] = useState<'swiss' | 'round_robin'>('swiss');
+  const [chessParticipantSource, setChessParticipantSource] = useState<'teams' | 'athletes'>('teams');
+  const [chessGroupFilter, setChessGroupFilter] = useState<string>('ALL');
+  const [chessSwissTotalRounds, setChessSwissTotalRounds] = useState<number>(5);
+  const [chessSwissRoundNumber, setChessSwissRoundNumber] = useState<number>(1);
+  const [chessSwissSeeding, setChessSwissSeeding] = useState<'split' | 'random'>('split');
+  const [chessRrLegs, setChessRrLegs] = useState<1 | 2>(1);
+  const [chessRrShuffle, setChessRrShuffle] = useState<boolean>(false);
+  const [chessStartDate, setChessStartDate] = useState<string>(
+    new Date().toISOString().slice(0, 10)
+  );
+  const [chessStartTime, setChessStartTime] = useState<string>('08:00');
+  const [chessRoundDuration, setChessRoundDuration] = useState<number>(45);
+  const [chessVenueMode, setChessVenueMode] = useState<'auto' | 'main' | 'branch' | 'custom'>('auto');
+  const [chessCustomVenue, setChessCustomVenue] = useState<string>('Phòng Cờ');
+  const [chessAppendMode, setChessAppendMode] = useState<boolean>(true);
+  const [chessExcludedIds, setChessExcludedIds] = useState<string[]>([]);
+  const [chessErrorMsg, setChessErrorMsg] = useState<string | null>(null);
 
   // --- TAB 1: GROUP STAGE CONFIG ---
   const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
@@ -120,6 +157,186 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
       return true;
     });
   }, [safeTeams, selectedSportId, selectedCategoryId, categoriesList]);
+
+  // --- CHESS / XIANGQI COMPUTATIONS ---
+  const effectiveChessSportId = useMemo(() => {
+    if (isMindSport(selectedSportId, currentSport)) return selectedSportId;
+    return 'xiangqi';
+  }, [selectedSportId, currentSport]);
+
+  const effectiveChessSport = useMemo(
+    () => safeSports.find((s) => s.id === effectiveChessSportId) || currentSport,
+    [safeSports, effectiveChessSportId, currentSport]
+  );
+
+  const effectiveChessCategoryName = useMemo(() => {
+    if (!selectedCategoryId || selectedCategoryId === 'ALL') return undefined;
+    return categoriesList.find((c) => c.id === selectedCategoryId)?.name || selectedCategoryId;
+  }, [selectedCategoryId, categoriesList]);
+
+  const chessTeamPool = useMemo(() => {
+    return safeTeams.filter((t) => {
+      if (!t) return false;
+      if (t.sportId && t.sportId !== effectiveChessSportId) return false;
+      if (selectedCategoryId && selectedCategoryId !== 'ALL') {
+        if (t.categoryId && t.categoryId !== selectedCategoryId) {
+          if (
+            effectiveChessCategoryName &&
+            t.categoryId.toLowerCase() !== effectiveChessCategoryName.toLowerCase()
+          ) {
+            return false;
+          }
+          if (!effectiveChessCategoryName) return false;
+        }
+      }
+      if (chessGroupFilter !== 'ALL' && (t.group || '') !== chessGroupFilter) return false;
+      return true;
+    });
+  }, [safeTeams, effectiveChessSportId, selectedCategoryId, effectiveChessCategoryName, chessGroupFilter]);
+
+  const chessAthletePool = useMemo(() => {
+    const safeAthletes = Array.isArray(athletes) ? athletes.filter(Boolean) : [];
+    const converted = athletesToChessParticipants(
+      safeAthletes,
+      effectiveChessSportId,
+      selectedCategoryId,
+      effectiveChessCategoryName
+    );
+    return converted.filter(
+      (t) => chessGroupFilter === 'ALL' || (t.group || '') === chessGroupFilter
+    );
+  }, [athletes, effectiveChessSportId, selectedCategoryId, effectiveChessCategoryName, chessGroupFilter]);
+
+  const chessRawPool = chessParticipantSource === 'athletes' ? chessAthletePool : chessTeamPool;
+
+  const chessActiveParticipants = useMemo(
+    () => chessRawPool.filter((p) => !chessExcludedIds.includes(p.id)),
+    [chessRawPool, chessExcludedIds]
+  );
+
+  const swissRoundInfo = useMemo(
+    () =>
+      detectNextSwissRoundInfo(
+        safeMatches,
+        effectiveChessSportId,
+        selectedCategoryId,
+        chessGroupFilter
+      ),
+    [safeMatches, effectiveChessSportId, selectedCategoryId, chessGroupFilter]
+  );
+
+  // Sync suggested Swiss round number when existing rounds change
+  React.useEffect(() => {
+    setChessSwissRoundNumber(swissRoundInfo.nextRoundNumber);
+  }, [swissRoundInfo.nextRoundNumber]);
+
+  const chessSideLabels = useMemo(
+    () => getMindSportSideLabels(effectiveChessSportId, effectiveChessSport),
+    [effectiveChessSportId, effectiveChessSport]
+  );
+
+  const chessCurrentStats = useMemo(
+    () =>
+      computeChessStats(
+        chessActiveParticipants,
+        safeMatches,
+        effectiveChessSportId,
+        selectedCategoryId,
+        chessGroupFilter,
+        effectiveChessSport?.ptsWin ?? 1,
+        effectiveChessSport?.ptsDraw ?? 0.5,
+        effectiveChessSport?.ptsLoss ?? 0,
+        chessSwissRoundNumber
+      ),
+    [
+      chessActiveParticipants,
+      safeMatches,
+      effectiveChessSportId,
+      selectedCategoryId,
+      chessGroupFilter,
+      effectiveChessSport,
+      chessSwissRoundNumber,
+    ]
+  );
+
+  const previewChessSchedule = useMemo(() => {
+    if (chessActiveParticipants.length < 2) {
+      return {
+        matches: [] as Match[],
+        byeTeam: undefined as Team | undefined,
+        warnings: [] as string[],
+        restNotes: [] as string[],
+      };
+    }
+    if (chessFormat === 'swiss') {
+      const res = generateSwissRoundMatches({
+        participants: chessActiveParticipants,
+        existingMatches: safeMatches,
+        roundNumber: Math.max(1, chessSwissRoundNumber),
+        sportId: effectiveChessSportId,
+        sport: effectiveChessSport,
+        categoryId: selectedCategoryId,
+        categoryName: effectiveChessCategoryName,
+        groupLabel: chessGroupFilter,
+        date: chessStartDate,
+        startTime: chessStartTime,
+        durationMinutes: chessRoundDuration,
+        venueMode: chessVenueMode,
+        customVenueLabel: chessCustomVenue,
+        seedingMethod: chessSwissRoundNumber === 1 ? chessSwissSeeding : 'standings',
+        refereeName: config?.referee || '',
+        secretaryName: config?.secretary || '',
+        existingMatchCount: safeMatches.length,
+        ptsWin: effectiveChessSport?.ptsWin ?? 1,
+        ptsDraw: effectiveChessSport?.ptsDraw ?? 0.5,
+        ptsLoss: effectiveChessSport?.ptsLoss ?? 0,
+      });
+      return { ...res, restNotes: [] as string[] };
+    }
+    const rr = generateChessRoundRobinMatches({
+      participants: chessActiveParticipants,
+      legs: chessRrLegs,
+      sportId: effectiveChessSportId,
+      sport: effectiveChessSport,
+      categoryId: selectedCategoryId,
+      categoryName: effectiveChessCategoryName,
+      groupLabel: chessGroupFilter,
+      date: chessStartDate,
+      startTime: chessStartTime,
+      roundDurationMinutes: chessRoundDuration,
+      venueMode: chessVenueMode,
+      customVenueLabel: chessCustomVenue,
+      refereeName: config?.referee || '',
+      secretaryName: config?.secretary || '',
+      shuffleFirst: chessRrShuffle,
+    });
+    return {
+      matches: rr.matches,
+      byeTeam: undefined as Team | undefined,
+      warnings: [] as string[],
+      restNotes: rr.restNotes,
+    };
+  }, [
+    chessActiveParticipants,
+    chessFormat,
+    safeMatches,
+    chessSwissRoundNumber,
+    effectiveChessSportId,
+    effectiveChessSport,
+    selectedCategoryId,
+    effectiveChessCategoryName,
+    chessGroupFilter,
+    chessStartDate,
+    chessStartTime,
+    chessRoundDuration,
+    chessVenueMode,
+    chessCustomVenue,
+    chessSwissSeeding,
+    chessRrLegs,
+    chessRrShuffle,
+    config?.referee,
+    config?.secretary,
+  ]);
 
   // Derived available groups: dynamically combining config.customGroups AND all team groups
   const availableGroups = useMemo(() => {
@@ -583,6 +800,30 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
     );
   };
 
+  const handleApplyChessSchedule = () => {
+    setChessErrorMsg(null);
+    if (chessActiveParticipants.length < 2) {
+      setChessErrorMsg(
+        'Cần tối thiểu 2 kỳ thủ/đội tham gia. Vui lòng thêm ở mục Danh Sách Đội hoặc chuyển nguồn sang Hồ Sơ VĐV!'
+      );
+      return;
+    }
+    if (previewChessSchedule.matches.length === 0) {
+      setChessErrorMsg('Chưa sinh được cặp đấu nào cho cấu hình hiện tại.');
+      return;
+    }
+
+    const sportTitle = effectiveChessSport?.name || chessSideLabels.sportLabel;
+    const formatTitle =
+      chessFormat === 'swiss'
+        ? `Hệ Thụy Sĩ - Ván ${chessSwissRoundNumber}`
+        : `Vòng tròn ${chessRrLegs === 2 ? '2 lượt ' : ''}theo ván`;
+
+    const notice = `Đã xếp lịch ${sportTitle} (${formatTitle}): ${previewChessSchedule.matches.length} bàn/ván đấu!`;
+    onApplyMatches(previewChessSchedule.matches, chessAppendMode, notice);
+    onClose();
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -632,8 +873,15 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
               <select
                 value={selectedSportId}
                 onChange={(e) => {
-                  setSelectedSportId(e.target.value);
+                  const nextId = e.target.value;
+                  setSelectedSportId(nextId);
                   setSelectedCategoryId('ALL');
+                  const spObj = safeSports.find((sp) => sp.id === nextId);
+                  if (isMindSport(nextId, spObj)) {
+                    setActiveTab('chess_xiangqi');
+                  } else if (activeTab === 'chess_xiangqi') {
+                    setActiveTab('group_stage');
+                  }
                 }}
                 className="px-2.5 py-1 text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg outline-none cursor-pointer"
               >
@@ -668,7 +916,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
         </div>
 
         {/* Tab Switcher */}
-        <div className="px-5 pt-3 border-b border-slate-100 dark:border-slate-800 flex gap-2">
+        <div className="px-5 pt-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setActiveTab('group_stage')}
@@ -691,7 +939,28 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
             }`}
           >
             <GitBranch className="w-4 h-4" />
-            <span>2. Tạo Vòng Đấu Tiếp Theo (Knockout / Play-off)</span>
+            <span>2. Vòng Loại Trực Tiếp (Knockout)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('chess_xiangqi');
+              if (!isMindSport(selectedSportId, currentSport)) {
+                const defaultChess = safeSports.find((s) => s.id === 'xiangqi') || safeSports.find((s) => s.id === 'chess');
+                if (defaultChess) {
+                  setSelectedSportId(defaultChess.id);
+                  setSelectedCategoryId('ALL');
+                }
+              }
+            }}
+            className={`pb-3 px-3 text-xs font-bold transition flex items-center gap-2 border-b-2 cursor-pointer ${
+              activeTab === 'chess_xiangqi'
+                ? 'border-amber-600 text-amber-700 dark:text-amber-400'
+                : 'border-transparent text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'
+            }`}
+          >
+            <Crown className="w-4 h-4" />
+            <span>3. Cờ Tướng / Cờ Vua (Hệ Thụy Sĩ & Vòng Tròn)</span>
           </button>
         </div>
 
@@ -1280,6 +1549,534 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
                   <Trophy className="w-4 h-4" />
                   <span>
                     Xác Nhận & Thêm Vòng {roundTitle} ({generatedKnockoutPairs.length} Trận)
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB 3: CHESS / XIANGQI SCHEDULER ===================== */}
+          {activeTab === 'chess_xiangqi' && (
+            <div className="space-y-5">
+              {/* Top Info & Sport Quick Switch */}
+              <div className="p-4 bg-gradient-to-br from-amber-50 to-orange-50/60 dark:from-amber-950/40 dark:to-slate-950 rounded-2xl border border-amber-200/80 dark:border-amber-800/60 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Crown className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-amber-900 dark:text-amber-200">
+                      Xếp Lịch Thi Đấu {chessSideLabels.sportLabel} (Cân Bằng Tiên / Hậu)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {['xiangqi', 'chess'].map((sid) => {
+                      const sp = safeSports.find((x) => x.id === sid);
+                      if (!sp) return null;
+                      const isSel = effectiveChessSportId === sid;
+                      return (
+                        <button
+                          key={sid}
+                          type="button"
+                          onClick={() => {
+                            setSelectedSportId(sid);
+                            setSelectedCategoryId('ALL');
+                          }}
+                          className={`px-3 py-1 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            isSel
+                              ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-amber-200 dark:border-slate-700 hover:bg-amber-50'
+                          }`}
+                        >
+                          {sp.icon} {sp.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Format Selection */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setChessFormat('swiss')}
+                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      chessFormat === 'swiss'
+                        ? 'border-amber-600 bg-white dark:bg-slate-900 ring-2 ring-amber-500/25 shadow-xs'
+                        : 'border-amber-200/70 dark:border-slate-800 bg-white/70 dark:bg-slate-900/60 hover:bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                        Hệ Thụy Sĩ (Swiss System)
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300">
+                        Khuyên dùng
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      Ghép cặp từng ván theo điểm số & hệ số Buchholz, tránh gặp lại đối thủ, tự động luân phiên {chessSideLabels.homeShort} / {chessSideLabels.awayShort} & xử lý Miễn đấu (Bye).
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setChessFormat('round_robin')}
+                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
+                      chessFormat === 'round_robin'
+                        ? 'border-sky-600 bg-white dark:bg-slate-900 ring-2 ring-sky-500/25 shadow-xs'
+                        : 'border-amber-200/70 dark:border-slate-800 bg-white/70 dark:bg-slate-900/60 hover:bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                        Vòng Tròn Theo Ván (Berger)
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300">
+                        Ít kỳ thủ (≤ 10)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      Xếp trọn bộ các ván đấu đồng thời trên nhiều bàn theo chuẩn Berger, cân bằng số ván đi Tiên/Hậu (1 lượt hoặc 2 lượt).
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Participant Source & Scope */}
+              <div className="p-4 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-amber-600" />
+                    <span>Bước 1: Chọn Nguồn Kỳ Thủ / Đội ({chessActiveParticipants.length} đã chọn)</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChessParticipantSource('teams');
+                        setChessExcludedIds([]);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                        chessParticipantSource === 'teams'
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      Từ Danh Sách Đội ({chessTeamPool.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChessParticipantSource('athletes');
+                        setChessExcludedIds([]);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                        chessParticipantSource === 'athletes'
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      Từ Hồ Sơ VĐV ({chessAthletePool.length})
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Lọc theo Khối / Bảng (hoặc gộp chung 1 bảng):
+                    </label>
+                    <select
+                      value={chessGroupFilter}
+                      onChange={(e) => {
+                        setChessGroupFilter(e.target.value);
+                        setChessExcludedIds([]);
+                      }}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl outline-none font-medium"
+                    >
+                      <option value="ALL">👉 Gộp chung tất cả Khối / Bảng (1 BXH chung)</option>
+                      {availableGroups.map((g) => (
+                        <option key={g} value={g}>
+                          Chỉ lấy bảng/khối: {g}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {chessFormat === 'swiss' ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                          Tổng Số Ván Dự Kiến:
+                        </label>
+                        <select
+                          value={chessSwissTotalRounds}
+                          onChange={(e) => setChessSwissTotalRounds(Number(e.target.value))}
+                          className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl outline-none font-medium"
+                        >
+                          <option value={3}>3 ván</option>
+                          <option value={5}>5 ván</option>
+                          <option value={7}>7 ván</option>
+                          <option value={9}>9 ván</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                          Xếp Cặp Ván Số:
+                        </label>
+                        <select
+                          value={chessSwissRoundNumber}
+                          onChange={(e) => setChessSwissRoundNumber(Number(e.target.value))}
+                          className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-amber-400 dark:border-amber-700 rounded-xl outline-none font-bold text-amber-700 dark:text-amber-300"
+                        >
+                          {Array.from(
+                            { length: Math.max(chessSwissTotalRounds, swissRoundInfo.nextRoundNumber) },
+                            (_, idx) => idx + 1
+                          ).map((r) => (
+                            <option key={r} value={r}>
+                              Ván {r}{' '}
+                              {swissRoundInfo.existingRounds.includes(r)
+                                ? '(Đã có)'
+                                : r === swissRoundInfo.nextRoundNumber
+                                ? '(Đề xuất)'
+                                : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                          Số Lượt Vòng Tròn:
+                        </label>
+                        <select
+                          value={chessRrLegs}
+                          onChange={(e) => setChessRrLegs(Number(e.target.value) as 1 | 2)}
+                          className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl outline-none font-medium"
+                        >
+                          <option value={1}>1 lượt (Mỗi cặp 1 ván)</option>
+                          <option value={2}>2 lượt (Đổi Tiên/Hậu)</option>
+                        </select>
+                      </div>
+                      <div className="flex items-end pb-1">
+                        <label className="flex items-center gap-2 text-xs cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={chessRrShuffle}
+                            onChange={(e) => setChessRrShuffle(e.target.checked)}
+                            className="w-4 h-4 rounded text-amber-600"
+                          />
+                          <span className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                            <ShuffleIcon className="w-3.5 h-3.5 text-amber-500" />
+                            <span>Bốc thăm mã số</span>
+                          </span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Swiss Status / Seeding */}
+                {chessFormat === 'swiss' && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {swissRoundInfo.existingRounds.length > 0 ? (
+                        <span>
+                          Đã có lịch:{' '}
+                          <strong className="text-slate-700 dark:text-slate-200">
+                            {swissRoundInfo.existingRounds.map((r) => `Ván ${r}`).join(', ')}
+                          </strong>
+                          {swissRoundInfo.unfinishedInLatestRound > 0 && (
+                            <span className="ml-2 text-amber-600 dark:text-amber-400 font-semibold">
+                              · Lưu ý: Ván {swissRoundInfo.latestRoundNumber} còn{' '}
+                              {swissRoundInfo.unfinishedInLatestRound} bàn chưa kết thúc
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        <span>Chưa có ván nào. Hệ thống sẽ tạo Ván 1 cho Hệ Thụy Sĩ.</span>
+                      )}
+                    </div>
+
+                    {chessSwissRoundNumber === 1 && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] text-slate-500">Chia cặp Ván 1:</span>
+                        <button
+                          type="button"
+                          onClick={() => setChessSwissSeeding('split')}
+                          className={`px-2 py-0.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            chessSwissSeeding === 'split'
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          Nửa trên vs Nửa dưới
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setChessSwissSeeding('random')}
+                          className={`px-2 py-0.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            chessSwissSeeding === 'random'
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          Ngẫu nhiên
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Participant Chips */}
+                {chessRawPool.length > 0 && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>Nhấn vào tên kỳ thủ/đội để bật/tắt tham gia lượt xếp lịch này:</span>
+                      {chessExcludedIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setChessExcludedIds([])}
+                          className="text-sky-600 hover:underline font-bold cursor-pointer"
+                        >
+                          Chọn lại tất cả ({chessRawPool.length})
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                      {chessRawPool.map((p) => {
+                        const isIncluded = !chessExcludedIds.includes(p.id);
+                        const stat = chessCurrentStats.find((st) => st.team.id === p.id);
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() =>
+                              setChessExcludedIds((prev) =>
+                                prev.includes(p.id)
+                                  ? prev.filter((id) => id !== p.id)
+                                  : [...prev, p.id]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition flex items-center gap-1 cursor-pointer ${
+                              isIncluded
+                                ? 'bg-white dark:bg-slate-900 border-amber-300 dark:border-amber-700 text-slate-800 dark:text-slate-200'
+                                : 'bg-slate-100 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 text-slate-400 line-through opacity-60'
+                            }`}
+                          >
+                            <span>{p.name}</span>
+                            {stat && stat.played > 0 && (
+                              <span className="text-[10px] font-mono text-amber-600 dark:text-amber-400">
+                                ({stat.points}đ)
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Time & Venue Configuration */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-4 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Ngày Thi Đấu
+                  </label>
+                  <input
+                    type="date"
+                    value={chessStartDate}
+                    onChange={(e) => setChessStartDate(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Giờ Bắt Đầu Ván
+                  </label>
+                  <input
+                    type="time"
+                    value={chessStartTime}
+                    onChange={(e) => setChessStartTime(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Thời Lượng Mỗi Ván
+                  </label>
+                  <select
+                    value={chessRoundDuration}
+                    onChange={(e) => setChessRoundDuration(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl outline-none"
+                  >
+                    <option value={30}>30 phút/ván (Cờ nhanh)</option>
+                    <option value={45}>45 phút/ván</option>
+                    <option value={60}>60 phút/ván (Chuẩn)</option>
+                    <option value={90}>90 phút/ván (Cờ tiêu chuẩn)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Địa Điểm / Bàn Đấu
+                  </label>
+                  <select
+                    value={chessVenueMode}
+                    onChange={(e) => setChessVenueMode(e.target.value as any)}
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl outline-none font-semibold text-amber-700 dark:text-amber-400"
+                  >
+                    <option value="auto">📍 Tự động theo Khối/Bảng</option>
+                    <option value="main">Bàn tại Điểm chính</option>
+                    <option value="branch">Bàn tại Phân hiệu</option>
+                    <option value="custom">Tự nhập phòng cờ...</option>
+                  </select>
+                  {chessVenueMode === 'custom' && (
+                    <input
+                      type="text"
+                      value={chessCustomVenue}
+                      onChange={(e) => setChessCustomVenue(e.target.value)}
+                      placeholder="VD: Phòng Tin học 1"
+                      className="mt-1.5 w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg outline-none"
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Append Option */}
+              <div className="flex items-center justify-between px-1">
+                <label className="flex items-center gap-2 text-xs cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={chessAppendMode}
+                    onChange={(e) => setChessAppendMode(e.target.checked)}
+                    className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500"
+                  />
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                    Nối tiếp vào lịch hiện tại (Giữ nguyên các ván trước & môn khác)
+                  </span>
+                </label>
+              </div>
+
+              {chessErrorMsg && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{chessErrorMsg}</span>
+                </div>
+              )}
+
+              {previewChessSchedule.warnings.map((w, wIdx) => (
+                <div
+                  key={wIdx}
+                  className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{w}</span>
+                </div>
+              ))}
+
+              {/* Preview Box */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300 gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-amber-500" />
+                    Xem Trước Cặp Đấu {chessSideLabels.sportLabel} ({previewChessSchedule.matches.length} bàn)
+                  </span>
+                  <div className="flex items-center gap-3 text-[11px] font-semibold">
+                    <span>{chessSideLabels.homeIcon} {chessSideLabels.homeLabel}</span>
+                    <span>{chessSideLabels.awayIcon} {chessSideLabels.awayLabel}</span>
+                  </div>
+                </div>
+
+                <div className="max-h-64 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                  {previewChessSchedule.matches.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-400 space-y-1.5">
+                      <p>Chưa có đủ kỳ thủ/đội cho môn {effectiveChessSport?.name || 'Cờ'}.</p>
+                      <p className="text-amber-600 dark:text-amber-400 font-medium">
+                        Hãy thêm đội/kỳ thủ tại tab &quot;Danh Sách Đội&quot; hoặc chuyển sang nguồn &quot;Từ Hồ Sơ VĐV&quot; ở trên.
+                      </p>
+                    </div>
+                  ) : (
+                    previewChessSchedule.matches.map((m, idx) => {
+                      const isBye = Boolean(m.isBye || isByeTeam(m.away));
+                      return (
+                        <div
+                          key={idx}
+                          className={`p-3 flex flex-wrap items-center justify-between text-xs gap-2 ${
+                            isBye
+                              ? 'bg-emerald-50/60 dark:bg-emerald-950/20'
+                              : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5">
+                            <span className="px-2 py-1 rounded-lg bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 font-mono font-bold text-[10px]">
+                              {m.code}
+                            </span>
+                            {isBye ? (
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                                  {m.home.name}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold">
+                                  MIỄN ĐẤU (BYE +1đ)
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1">
+                                  <span>{chessSideLabels.homeIcon}</span>
+                                  <span>{m.home.name}</span>
+                                </span>
+                                <span className="text-slate-400 font-normal px-1">vs</span>
+                                <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1">
+                                  <span>{chessSideLabels.awayIcon}</span>
+                                  <span>{m.away.name}</span>
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                            <span>{m.stage}</span>
+                            <span>·</span>
+                            <span>{m.time}</span>
+                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] text-slate-600 dark:text-slate-300 font-sans">
+                              {m.pitch}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {previewChessSchedule.restNotes.length > 0 && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                    Lượt nghỉ (số lượng lẻ): {previewChessSchedule.restNotes.join(' · ')}
+                  </p>
+                )}
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  Hủy Bỏ
+                </button>
+                <button
+                  type="button"
+                  disabled={previewChessSchedule.matches.length === 0}
+                  onClick={handleApplyChessSchedule}
+                  className="px-6 py-2.5 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-md cursor-pointer"
+                >
+                  <Crown className="w-4 h-4" />
+                  <span>
+                    Xác Nhận Tạo Lịch{' '}
+                    {chessFormat === 'swiss' ? `Ván ${chessSwissRoundNumber}` : 'Vòng Tròn'} (
+                    {previewChessSchedule.matches.length} Bàn)
                   </span>
                 </button>
               </div>

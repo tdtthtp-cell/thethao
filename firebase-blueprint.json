@@ -97,7 +97,12 @@
         "away": { "type": "object" },
         "scores": { "type": "object" },
         "timer": { "type": "object" },
-        "events": { "type": "array" }
+        "events": { "type": "array" },
+        "groupName": { "type": "string" },
+        "roundNumber": { "type": "number" },
+        "boardNumber": { "type": "number" },
+        "schedulingFormat": { "type": "string" },
+        "isBye": { "type": "boolean" }
       },
       "required": ["id", "code", "stage", "status"]
     },

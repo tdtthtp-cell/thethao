@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { X, Printer, FileDown, Trophy } from 'lucide-react';
 import { Match, TournamentConfig } from '../types';
 import { exportMatchMinutesToWord, calculateMatchMinutesPoints } from '../services/export';
+import { getMindSportSideLabels, isMindSport } from '../services/initialData';
 
 interface MatchMinutesModalProps {
   match: Match | null;
@@ -28,7 +29,9 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
 
   if (!isOpen || !match) return null;
 
-  const isFootball = config.activeSportId === 'football';
+  const isFootball = (match.sportId || config.activeSportId) === 'football';
+  const isChess = isMindSport(match.sportId || config.activeSportId);
+  const chessSides = getMindSportSideLabels(match.sportId || config.activeSportId);
 
   const refereeName = match.refereeName || config.referee || 'Bồ Công Lâm';
   const secretaryName = match.secretaryName || config.secretary || 'Trần Thị Thu Hồng';
@@ -132,7 +135,7 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs sm:text-sm font-sans py-2 border-y border-slate-100">
             <div className="space-y-1">
               <p><strong>Thời gian:</strong> {match.time} ngày {match.date || new Date().toISOString().slice(0, 10)}</p>
-              <p><strong>Sân thi đấu:</strong> {match.pitch}</p>
+              <p><strong>{isChess ? 'Bàn thi đấu:' : 'Sân thi đấu:'}</strong> {match.pitch}</p>
             </div>
             <div className="space-y-1 sm:text-right">
               <p><strong>Trọng tài chính:</strong> {refereeName}</p>
@@ -146,8 +149,15 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
               <table className="w-full text-center border-collapse border border-slate-300 text-xs sm:text-sm font-sans">
                 <thead>
                   <tr className="bg-slate-100/90 font-bold text-slate-800">
-                    <th className="border border-slate-300 p-2.5 text-left w-2/5">Đội thi đấu</th>
-                    {isFootball ? (
+                    <th className="border border-slate-300 p-2.5 text-left w-2/5">
+                      {isChess ? 'Kỳ thủ / Đội' : 'Đội thi đấu'}
+                    </th>
+                    {isChess ? (
+                      <>
+                        <th className="border border-slate-300 p-2.5">Quân cầm</th>
+                        <th className="border border-slate-300 p-2.5">Điểm ván đấu</th>
+                      </>
+                    ) : isFootball ? (
                       <>
                         <th className="border border-slate-300 p-2.5">Hiệp chính</th>
                         <th className="border border-slate-300 p-2.5">Sút luân lưu (Pen)</th>
@@ -165,7 +175,12 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
                 <tbody>
                   <tr>
                     <td className="border border-slate-300 p-2.5 text-left font-bold">{match.home.name}</td>
-                    {isFootball ? (
+                    {isChess ? (
+                      <>
+                        <td className="border border-slate-300 p-2.5 font-semibold">{chessSides.homeLabel}</td>
+                        <td className="border border-slate-300 p-2.5 font-mono">{match.scores.set1.home}</td>
+                      </>
+                    ) : isFootball ? (
                       <>
                         <td className="border border-slate-300 p-2.5 font-mono">{match.scores.set1.home}</td>
                         <td className="border border-slate-300 p-2.5 font-mono">{match.scores.pen?.played ? match.scores.pen.home : '-'}</td>
@@ -181,7 +196,12 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
                   </tr>
                   <tr>
                     <td className="border border-slate-300 p-2.5 text-left font-bold">{match.away.name}</td>
-                    {isFootball ? (
+                    {isChess ? (
+                      <>
+                        <td className="border border-slate-300 p-2.5 font-semibold">{chessSides.awayLabel}</td>
+                        <td className="border border-slate-300 p-2.5 font-mono">{match.scores.set1.away}</td>
+                      </>
+                    ) : isFootball ? (
                       <>
                         <td className="border border-slate-300 p-2.5 font-mono">{match.scores.set1.away}</td>
                         <td className="border border-slate-300 p-2.5 font-mono">{match.scores.pen?.played ? match.scores.pen.away : '-'}</td>

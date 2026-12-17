@@ -28,6 +28,7 @@ import {
   DEFAULT_RANKING_CRITERIA,
   DEFAULT_SET_POINT_RULES,
   getEffectiveSetPointRules,
+  isMindSport,
 } from '../services/initialData';
 
 export const RANKING_RULE_OPTIONS: {
@@ -109,6 +110,12 @@ export const RANKING_RULE_OPTIONS: {
     hint: 'Đội có số trận thua ít hơn xếp trên',
   },
   {
+    value: 'buchholz',
+    label: 'Hệ số Buchholz (Tổng điểm các đối thủ đã gặp - Cờ)',
+    defaultDirection: 'desc',
+    hint: 'Tiêu chí phụ Hệ Thụy Sĩ môn Cờ tướng / Cờ vua',
+  },
+  {
     value: 'custom',
     label: 'Tiêu chí bổ sung / Quy định riêng của BTC',
     defaultDirection: 'desc',
@@ -151,6 +158,7 @@ export const TabStandings: React.FC<TabStandingsProps> = ({
   const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
   const [showCriteriaModal, setShowCriteriaModal] = useState(false);
 
+  const isChessOrXiangqi = isMindSport(config.activeSportId);
   const effectivePointRules = getEffectiveSetPointRules(null, config);
 
   const handlePointRuleChange = (patch: Partial<SetPointRules>, note?: string) => {
@@ -376,7 +384,19 @@ export const TabStandings: React.FC<TabStandingsProps> = ({
             <span className="font-bold text-slate-500 dark:text-slate-400 mr-1">
               Quy định tính điểm trận đấu (BTC):
             </span>
-            {effectivePointRules.mode === 'set_score' ? (
+            {isChessOrXiangqi ? (
+              <>
+                <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
+                  Thắng ván: +1đ
+                </span>
+                <span className="px-2.5 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 font-bold text-[11px]">
+                  Hòa ván: +0.5đ
+                </span>
+                <span className="px-2.5 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-bold text-[11px]">
+                  Thua ván: +0đ
+                </span>
+              </>
+            ) : effectivePointRules.mode === 'set_score' ? (
               <>
                 <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
                   Thắng 2-0 / 3-0: +{effectivePointRules.winClearPts}đ
@@ -478,14 +498,20 @@ export const TabStandings: React.FC<TabStandingsProps> = ({
                     <thead>
                       <tr className="bg-slate-50/80 dark:bg-slate-950/60 border-b border-slate-200/60 dark:border-slate-800 text-[11px] font-bold uppercase text-slate-400">
                         <th className="p-3.5 text-center w-12">Hạng</th>
-                        <th className="p-3.5">Tên Đội</th>
-                        <th className="p-3.5 text-center">Trận</th>
+                        <th className="p-3.5">{isChessOrXiangqi ? 'Kỳ Thủ / Đội' : 'Tên Đội'}</th>
+                        <th className="p-3.5 text-center">{isChessOrXiangqi ? 'Số Ván' : 'Trận'}</th>
                         <th className="p-3.5 text-center">Thắng</th>
                         <th className="p-3.5 text-center">Hòa</th>
                         <th className="p-3.5 text-center">Thua</th>
-                        <th className="p-3.5 text-center">Set (T-B)</th>
-                        <th className="p-3.5 text-center">Hiệu Số Set</th>
-                        <th className="p-3.5 text-center">Điểm Set</th>
+                        {isChessOrXiangqi ? (
+                          <th className="p-3.5 text-center">Hệ Số Buchholz</th>
+                        ) : (
+                          <>
+                            <th className="p-3.5 text-center">Set (T-B)</th>
+                            <th className="p-3.5 text-center">Hiệu Số Set</th>
+                            <th className="p-3.5 text-center">Điểm Set</th>
+                          </>
+                        )}
                         <th className="p-3.5 text-center font-black text-sky-600 dark:text-sky-400 bg-sky-50/50 dark:bg-sky-950/30">
                           Tổng Điểm
                         </th>
@@ -556,32 +582,40 @@ export const TabStandings: React.FC<TabStandingsProps> = ({
                                 {item.lost}
                               </td>
 
-                              {/* Sets won/lost */}
-                              <td className="p-3.5 text-center font-mono text-slate-700 dark:text-slate-300">
-                                {item.setsWon} - {item.setsLost}
-                              </td>
+                              {isChessOrXiangqi ? (
+                                <td className="p-3.5 text-center font-mono font-bold text-amber-600 dark:text-amber-400">
+                                  {item.buchholz ?? 0}
+                                </td>
+                              ) : (
+                                <>
+                                  {/* Sets won/lost */}
+                                  <td className="p-3.5 text-center font-mono text-slate-700 dark:text-slate-300">
+                                    {item.setsWon} - {item.setsLost}
+                                  </td>
 
-                              {/* Set diff */}
-                              <td className="p-3.5 text-center font-mono font-bold">
-                                <span
-                                  className={
-                                    item.setsWon - item.setsLost > 0
-                                      ? 'text-emerald-600 dark:text-emerald-400'
-                                      : item.setsWon - item.setsLost < 0
-                                      ? 'text-rose-600 dark:text-rose-400'
-                                      : 'text-slate-400'
-                                  }
-                                >
-                                  {item.setsWon - item.setsLost > 0
-                                    ? `+${item.setsWon - item.setsLost}`
-                                    : item.setsWon - item.setsLost}
-                                </span>
-                              </td>
+                                  {/* Set diff */}
+                                  <td className="p-3.5 text-center font-mono font-bold">
+                                    <span
+                                      className={
+                                        item.setsWon - item.setsLost > 0
+                                          ? 'text-emerald-600 dark:text-emerald-400'
+                                          : item.setsWon - item.setsLost < 0
+                                          ? 'text-rose-600 dark:text-rose-400'
+                                          : 'text-slate-400'
+                                      }
+                                    >
+                                      {item.setsWon - item.setsLost > 0
+                                        ? `+${item.setsWon - item.setsLost}`
+                                        : item.setsWon - item.setsLost}
+                                    </span>
+                                  </td>
 
-                              {/* Points scored / conceded */}
-                              <td className="p-3.5 text-center font-mono text-slate-500">
-                                {item.ptsFor} : {item.ptsAgainst}
-                              </td>
+                                  {/* Points scored / conceded */}
+                                  <td className="p-3.5 text-center font-mono text-slate-500">
+                                    {item.ptsFor} : {item.ptsAgainst}
+                                  </td>
+                                </>
+                              )}
 
                               {/* Total Points */}
                               <td className="p-3.5 text-center font-mono font-black text-sm text-sky-600 dark:text-sky-400 bg-sky-50/50 dark:bg-sky-950/30">

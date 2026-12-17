@@ -257,7 +257,113 @@ export const INITIAL_SPORTS: Sport[] = [
       { id: 'tug_x', name: 'Đội nam nữ', gender: 'mixed', type: 'team' },
     ],
   },
+  {
+    id: 'xiangqi',
+    name: 'Cờ tướng',
+    code: 'XIANGQI',
+    maxSets: 1,
+    pointScheme: 'custom',
+    ptsWin: 1,
+    ptsDraw: 0.5,
+    ptsLoss: 0,
+    setPointRules: {
+      mode: 'fixed',
+      winClearPts: 1,
+      winClosePts: 1,
+      lossClosePts: 0,
+      lossClearPts: 0,
+      fixedWinPts: 1,
+      fixedDrawPts: 0.5,
+      fixedLossPts: 0,
+    },
+    icon: '🏮',
+    description: 'Thi đấu hệ Thụy Sĩ hoặc vòng tròn theo ván. Thắng 1đ, hòa 0.5đ, thua 0đ.',
+    categories: [
+      { id: 'xq_ms', name: 'Đơn nam', gender: 'male', type: 'singles' },
+      { id: 'xq_ws', name: 'Đơn nữ', gender: 'female', type: 'singles' },
+      { id: 'xq_mt', name: 'Đồng đội nam', gender: 'male', type: 'team' },
+      { id: 'xq_wt', name: 'Đồng đội nữ', gender: 'female', type: 'team' },
+    ],
+  },
+  {
+    id: 'chess',
+    name: 'Cờ vua',
+    code: 'CHESS',
+    maxSets: 1,
+    pointScheme: 'custom',
+    ptsWin: 1,
+    ptsDraw: 0.5,
+    ptsLoss: 0,
+    setPointRules: {
+      mode: 'fixed',
+      winClearPts: 1,
+      winClosePts: 1,
+      lossClosePts: 0,
+      lossClearPts: 0,
+      fixedWinPts: 1,
+      fixedDrawPts: 0.5,
+      fixedLossPts: 0,
+    },
+    icon: '♔',
+    description: 'Thi đấu hệ Thụy Sĩ hoặc vòng tròn theo ván. Thắng 1đ, hòa 0.5đ, thua 0đ.',
+    categories: [
+      { id: 'ch_ms', name: 'Đơn nam', gender: 'male', type: 'singles' },
+      { id: 'ch_ws', name: 'Đơn nữ', gender: 'female', type: 'singles' },
+      { id: 'ch_mt', name: 'Đồng đội nam', gender: 'male', type: 'team' },
+      { id: 'ch_wt', name: 'Đồng đội nữ', gender: 'female', type: 'team' },
+    ],
+  },
 ];
+
+export function isMindSport(sportId?: string, sport?: Sport | null): boolean {
+  const combined = `${sportId || ''} ${sport?.id || ''} ${sport?.code || ''} ${sport?.name || ''}`.toLowerCase();
+  return (
+    combined.includes('xiangqi') ||
+    combined.includes('chess') ||
+    combined.includes('cờ tướng') ||
+    combined.includes('co tuong') ||
+    combined.includes('cờ vua') ||
+    combined.includes('co vua')
+  );
+}
+
+export function isXiangqiSport(sportId?: string, sport?: Sport | null): boolean {
+  const combined = `${sportId || ''} ${sport?.id || ''} ${sport?.code || ''} ${sport?.name || ''}`.toLowerCase();
+  return combined.includes('xiangqi') || combined.includes('cờ tướng') || combined.includes('co tuong');
+}
+
+export function getMindSportSideLabels(sportId?: string, sport?: Sport | null) {
+  const isXiangqi = isXiangqiSport(sportId, sport);
+  if (isXiangqi) {
+    return {
+      homeLabel: 'Quân Đỏ (Đi Tiên)',
+      awayLabel: 'Quân Đen (Đi Hậu)',
+      homeShort: 'Đỏ (Tiên)',
+      awayShort: 'Đen (Hậu)',
+      homeIcon: '🔴',
+      awayIcon: '⚫',
+      sportLabel: 'Cờ tướng',
+    };
+  }
+  return {
+    homeLabel: 'Quân Trắng (Đi Tiên)',
+    awayLabel: 'Quân Đen (Đi Hậu)',
+    homeShort: 'Trắng (Tiên)',
+    awayShort: 'Đen (Hậu)',
+    homeIcon: '⚪',
+    awayIcon: '⚫',
+    sportLabel: 'Cờ vua',
+  };
+}
+
+export function mergeDefaultSports(existingSports?: Sport[] | null): Sport[] {
+  if (!Array.isArray(existingSports) || existingSports.length === 0) {
+    return INITIAL_SPORTS;
+  }
+  const existingIds = new Set(existingSports.map((s) => s.id));
+  const missingDefaults = INITIAL_SPORTS.filter((def) => !existingIds.has(def.id));
+  return missingDefaults.length > 0 ? [...existingSports, ...missingDefaults] : existingSports;
+}
 
 export const SUPER_ADMIN_EMAIL = 'tdtt.htp@gmail.com';
 
@@ -484,7 +590,7 @@ export function loadTournamentState() {
             ? parsed.config.rankingCriteria
             : DEFAULT_RANKING_CRITERIA,
         },
-        sports: Array.isArray(parsed.sports) && parsed.sports.length > 0 ? parsed.sports : INITIAL_SPORTS,
+        sports: mergeDefaultSports(parsed.sports),
         teams: cleanTeams,
         athletes: cleanAthletes,
         matches: cleanMatches,

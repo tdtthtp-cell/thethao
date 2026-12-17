@@ -24,10 +24,13 @@ import {
   canUserSyncFirestore,
   computeSetMatchTournamentPoints,
   getEffectiveSetPointRules,
+  isMindSport,
   isSuperAdminUser,
   loadTournamentState,
+  mergeDefaultSports,
   saveTournamentState,
 } from './services/initialData';
+import { isByeTeam } from './services/chessScheduler';
 import { getVenueForGroup, sortGroupsByVenue } from './services/venueService';
 import { logoutGoogle } from './services/firebaseAuth';
 import {
@@ -304,7 +307,7 @@ export default function App() {
         if (remoteConfig) setConfig((prev) => ({ ...prev, ...remoteConfig }));
       },
       onSportsChange: (remoteSports) => {
-        if (remoteSports && remoteSports.length > 0) setSports(remoteSports);
+        if (remoteSports && remoteSports.length > 0) setSports(mergeDefaultSports(remoteSports));
       },
       onTeamsChange: (remoteTeams) => {
         if (remoteTeams) setTeams(remoteTeams);
@@ -434,6 +437,11 @@ export default function App() {
       }
       registerGroup(t.group);
     });
+    const isMind = isMindSport(config.activeSportId, currentSport);
+    const effectivePtsWin = isMind ? currentSport?.ptsWin ?? 1 : ptsWin;
+    const effectivePtsDraw = isMind ? currentSport?.ptsDraw ?? 0.5 : ptsDraw;
+    const effectivePtsLoss = isMind ? currentSport?.ptsLoss ?? 0 : ptsLoss;
+
     matches.forEach((m) => {
       if (m.sportId && m.sportId !== config.activeSportId) return;
       if (
@@ -444,7 +452,13 @@ export default function App() {
       ) {
         return;
       }
-      registerGroup(m.stage);
+      if (m.groupName) {
+        registerGroup(m.groupName);
+      } else if (isMindSport(m.sportId || config.activeSportId, currentSport)) {
+        registerGroup('Bảng Tổng Sắp (Hệ Thụy Sĩ)');
+      } else {
+        registerGroup(m.stage);
+      }
     });
 
     const allGroups = sortGroupsByVenue(Array.from(canonicalGroupMap.values()));
@@ -466,8 +480,13 @@ export default function App() {
     allGroups.forEach((grp) => {
       const normGrp = grp.trim().toLowerCase();
 
+      const isUnifiedChessGroup =
+        normGrp === 'bảng tổng sắp (hệ thụy sĩ)' ||
+        normGrp === 'vòng tròn (cờ)' ||
+        normGrp === 'bảng tổng sắp (cờ)';
+
       const groupTeams = teams.filter((t) => {
-        if ((t.group || '').trim().toLowerCase() !== normGrp) return false;
+        if (!isUnifiedChessGroup && (t.group || '').trim().toLowerCase() !== normGrp) return false;
         if (t.sportId && t.sportId !== config.activeSportId) return false;
         if (
           config.activeCategoryId &&
@@ -537,7 +556,12 @@ export default function App() {
 
       // Filter matches in this group that have scores recorded or are LIVE / FINISHED
       const groupMatches = matches.filter((m) => {
-        if ((m.stage || '').trim().toLowerCase() !== normGrp) return false;
+        const matchGroupBucket = m.groupName
+          ? m.groupName.trim().toLowerCase()
+          : isMindSport(m.sportId || config.activeSportId, currentSport)
+          ? 'bảng tổng sắp (hệ thụy sĩ)'
+          : (m.stage || '').trim().toLowerCase();
+        if (matchGroupBucket !== normGrp) return false;
         if (m.sportId && m.sportId !== config.activeSportId) return false;
         if (
           config.activeCategoryId &&
@@ -552,10 +576,64 @@ export default function App() {
         return true;
       });
 
+      const opponentHistory: Record<string, Set<string>> = {};
+
       groupMatches.forEach((m) => {
+        const isChessMatch = isMind || isMindSport(m.sportId, currentSport) || Boolean(m.isBye);
+        if (isChessMatch && (m.isBye || isByeTeam(m.away))) {
+          const hStats = resolveTeamStats(m.home);
+          if (!hStats) return;
+          hStats.played += 1;
+          hStats.won += 1;
+          hStats.points += effectivePtsWin;
+          hStats.ptsFor += effectivePtsWin;
+          hStats.form.push('W');
+          return;
+        }
+
         const hStats = resolveTeamStats(m.home);
         const aStats = resolveTeamStats(m.away);
         if (!hStats || !aStats) return;
+
+        if (!opponentHistory[hStats.team.id]) opponentHistory[hStats.team.id] = new Set();
+        if (!opponentHistory[aStats.team.id]) opponentHistory[aStats.team.id] = new Set();
+        opponentHistory[hStats.team.id].add(aStats.team.id);
+        opponentHistory[aStats.team.id].add(hStats.team.id);
+
+        if (isChessMatch) {
+          const hScore = m.scores.set1.home;
+          const aScore = m.scores.set1.away;
+          hStats.played += 1;
+          aStats.played += 1;
+          hStats.ptsFor += hScore;
+          hStats.ptsAgainst += aScore;
+          aStats.ptsFor += aScore;
+          aStats.ptsAgainst += hScore;
+
+          if (hScore > aScore) {
+            hStats.won += 1;
+            hStats.points += effectivePtsWin;
+            hStats.form.push('W');
+            aStats.lost += 1;
+            aStats.points += effectivePtsLoss;
+            aStats.form.push('L');
+          } else if (aScore > hScore) {
+            aStats.won += 1;
+            aStats.points += effectivePtsWin;
+            aStats.form.push('W');
+            hStats.lost += 1;
+            hStats.points += effectivePtsLoss;
+            hStats.form.push('L');
+          } else {
+            hStats.drawn += 1;
+            aStats.drawn += 1;
+            hStats.points += effectivePtsDraw;
+            aStats.points += effectivePtsDraw;
+            hStats.form.push('D');
+            aStats.form.push('D');
+          }
+          return;
+        }
 
         if (isFootball) {
           const hGoals = m.scores.set1.home;
@@ -671,6 +749,20 @@ export default function App() {
         }
       });
 
+      // Compute Buchholz tie-breaker sum for every team in this group
+      Object.values(teamStats).forEach((st) => {
+        const opps = opponentHistory[st.team.id];
+        if (!opps || opps.size === 0) {
+          st.buchholz = 0;
+          return;
+        }
+        let bh = 0;
+        opps.forEach((oppId) => {
+          if (teamStats[oppId]) bh += teamStats[oppId].points;
+        });
+        st.buchholz = Math.round(bh * 100) / 100;
+      });
+
       // Helper to evaluate head-to-head between two teams in this group
       const compareHeadToHead = (itemA: StandingItem, itemB: StandingItem): number => {
         const nameA = itemA.team.name.trim().toLowerCase();
@@ -692,7 +784,7 @@ export default function App() {
 
           if (!isAB && !isBA) return;
 
-          if (isFootball) {
+          if (isFootball || isMind || isMindSport(m.sportId, currentSport)) {
             const gHome = m.scores.set1.home;
             const gAway = m.scores.set1.away;
             const gA = isAB ? gHome : gAway;
@@ -792,11 +884,17 @@ export default function App() {
           } else if (rule === 'points_conceded') {
             valA = a.ptsAgainst;
             valB = b.ptsAgainst;
+          } else if (rule === 'buchholz') {
+            valA = a.buchholz ?? 0;
+            valB = b.buchholz ?? 0;
           }
 
           if (valB !== valA) {
             return (valB - valA) * mult;
           }
+        }
+        if (isMind && (b.buchholz ?? 0) !== (a.buchholz ?? 0)) {
+          return (b.buchholz ?? 0) - (a.buchholz ?? 0);
         }
         return a.team.name.localeCompare(b.team.name);
       });
@@ -942,8 +1040,10 @@ export default function App() {
       finalMatches = stampedMatches;
     }
 
-    // Auto discover new groups and sync to config
-    const matchGroups = stampedMatches.map((m) => m.stage).filter(Boolean);
+    // Auto discover new groups and sync to config (skip round-numbered stages like "Ván 1")
+    const matchGroups = stampedMatches
+      .map((m) => m.groupName || (m.roundNumber ? '' : m.stage))
+      .filter(Boolean);
     const newGroups = matchGroups.filter((g) => !(config.customGroups || []).includes(g));
     if (newGroups.length > 0) {
       const updatedConfig = {
@@ -2125,6 +2225,7 @@ export default function App() {
             <TabMatches
               matches={matches}
               teams={teams}
+              athletes={athletes}
               sports={sports}
               config={config}
               user={currentUser}

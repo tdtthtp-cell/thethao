@@ -60,7 +60,7 @@ export const SportModal: React.FC<SportModalProps> = ({
     }
   }, [isOpen, sport]);
 
-  const applyCategoryPreset = (preset: 'team_gender' | 'racket' | 'tug') => {
+  const applyCategoryPreset = (preset: 'team_gender' | 'racket' | 'tug' | 'board') => {
     if (preset === 'team_gender') {
       setCategories([
         { id: 'vb_male', name: 'Nam', gender: 'male', type: 'team' },
@@ -80,6 +80,18 @@ export const SportModal: React.FC<SportModalProps> = ({
         { id: 'cat_tw', name: 'Đội nữ', gender: 'female', type: 'team' },
         { id: 'cat_tx', name: 'Đội nam nữ', gender: 'mixed', type: 'team' },
       ]);
+    } else if (preset === 'board') {
+      setCategories([
+        { id: 'cat_bms', name: 'Đơn nam', gender: 'male', type: 'singles' },
+        { id: 'cat_bws', name: 'Đơn nữ', gender: 'female', type: 'singles' },
+        { id: 'cat_bmt', name: 'Đồng đội nam', gender: 'male', type: 'team' },
+        { id: 'cat_bwt', name: 'Đồng đội nữ', gender: 'female', type: 'team' },
+      ]);
+      setMaxSets(1);
+      setPointScheme('custom');
+      setPtsWin(1);
+      setPtsDraw(0.5);
+      setPtsLoss(0);
     }
   };
 
@@ -217,6 +229,14 @@ export const SportModal: React.FC<SportModalProps> = ({
                 title="Kéo co: Đội nam, đội nữ, đội nam nữ"
               >
                 Kéo co (3 nội dung)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyCategoryPreset('board')}
+                className="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 dark:bg-amber-950 dark:hover:bg-amber-900 text-amber-800 dark:text-amber-200 font-semibold cursor-pointer"
+                title="Cờ tướng / Cờ vua: Đơn nam, Đơn nữ, Đồng đội nam, Đồng đội nữ (1đ / 0.5đ / 0đ)"
+              >
+                Cờ tướng / Cờ vua (1đ / 0.5đ)
               </button>
             </div>
 
@@ -370,27 +390,30 @@ export const SportModal: React.FC<SportModalProps> = ({
                 <span className="font-semibold">Thắng:</span>
                 <input
                   type="number"
+                  step="0.5"
                   value={ptsWin}
-                  onChange={(e) => setPtsWin(Number(e.target.value))}
-                  className="w-12 px-1 py-0.5 text-center font-mono font-bold bg-white dark:bg-slate-900 border rounded"
+                  onChange={(e) => setPtsWin(parseFloat(e.target.value) || 0)}
+                  className="w-14 px-1 py-0.5 text-center font-mono font-bold bg-white dark:bg-slate-900 border rounded"
                 />
               </div>
               <div className="flex items-center gap-1">
                 <span className="font-semibold">Hòa:</span>
                 <input
                   type="number"
+                  step="0.5"
                   value={ptsDraw}
-                  onChange={(e) => setPtsDraw(Number(e.target.value))}
-                  className="w-12 px-1 py-0.5 text-center font-mono font-bold bg-white dark:bg-slate-900 border rounded"
+                  onChange={(e) => setPtsDraw(parseFloat(e.target.value) || 0)}
+                  className="w-14 px-1 py-0.5 text-center font-mono font-bold bg-white dark:bg-slate-900 border rounded"
                 />
               </div>
               <div className="flex items-center gap-1">
                 <span className="font-semibold">Thua:</span>
                 <input
                   type="number"
+                  step="0.5"
                   value={ptsLoss}
-                  onChange={(e) => setPtsLoss(Number(e.target.value))}
-                  className="w-12 px-1 py-0.5 text-center font-mono font-bold bg-white dark:bg-slate-900 border rounded"
+                  onChange={(e) => setPtsLoss(parseFloat(e.target.value) || 0)}
+                  className="w-14 px-1 py-0.5 text-center font-mono font-bold bg-white dark:bg-slate-900 border rounded"
                 />
               </div>
             </div>

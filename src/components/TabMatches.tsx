@@ -30,17 +30,20 @@ import {
   Square,
   LogIn,
 } from 'lucide-react';
-import { Match, Sport, StandingItem, Team, TournamentConfig, UserProfile } from '../types';
+import { Athlete, Match, Sport, StandingItem, Team, TournamentConfig, UserProfile } from '../types';
 import { playRefereeWhistle, playScoreChime } from '../services/sound';
 import { sendSmartNotification } from '../services/notifications';
 import { exportMatchMinutesToWord, exportScheduleToWord } from '../services/export';
 import { downloadMatchScheduleImportTemplateExcel } from '../services/matchImport';
+import { getMindSportSideLabels, isMindSport } from '../services/initialData';
+import { isByeTeam } from '../services/chessScheduler';
 import { ScheduleGeneratorModal } from './ScheduleGeneratorModal';
 import { MatchReorderModal } from './MatchReorderModal';
 
 interface TabMatchesProps {
   matches: Match[];
   teams: Team[];
+  athletes?: Athlete[];
   sports: Sport[];
   config: TournamentConfig;
   user: UserProfile;
@@ -62,6 +65,7 @@ interface TabMatchesProps {
 export const TabMatches: React.FC<TabMatchesProps> = ({
   matches,
   teams,
+  athletes = [],
   sports,
   config,
   user,
@@ -126,6 +130,8 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
 
   const currentSport = sports.find((s) => s.id === config.activeSportId) || sports[0];
   const isFootball = currentSport?.code === 'FOOTBALL' || config.activeSportId === 'football';
+  const isChessOrXiangqi = isMindSport(config.activeSportId, currentSport);
+  const chessSideLabels = getMindSportSideLabels(config.activeSportId, currentSport);
   const maxSets = currentSport?.maxSets || 3;
 
   // Timer interval for live matches
@@ -249,21 +255,25 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
     const m = matches.find((item) => item.id === matchId);
     if (!m) return;
 
+    const isChess = isMindSport(m.sportId || config.activeSportId, currentSport);
+    const normalizeVal = (val: number) =>
+      Math.max(0, isChess ? Math.round(val * 2) / 2 : val);
+
     const newScores = { ...m.scores };
     if (setNum === 'pen') {
       const current = newScores.pen[teamSide];
-      newScores.pen[teamSide] = Math.max(0, current + delta);
+      newScores.pen[teamSide] = normalizeVal(current + delta);
       newScores.pen.played = true;
     } else if (setNum === 1) {
-      newScores.set1 = { ...newScores.set1, [teamSide]: Math.max(0, newScores.set1[teamSide] + delta) };
+      newScores.set1 = { ...newScores.set1, [teamSide]: normalizeVal(newScores.set1[teamSide] + delta) };
     } else if (setNum === 2) {
-      newScores.set2 = { ...newScores.set2, [teamSide]: Math.max(0, newScores.set2[teamSide] + delta) };
+      newScores.set2 = { ...newScores.set2, [teamSide]: normalizeVal(newScores.set2[teamSide] + delta) };
     } else if (setNum === 3) {
-      newScores.set3 = { ...newScores.set3, [teamSide]: Math.max(0, newScores.set3[teamSide] + delta) };
+      newScores.set3 = { ...newScores.set3, [teamSide]: normalizeVal(newScores.set3[teamSide] + delta) };
     } else if (setNum === 4) {
-      newScores.set4 = { ...newScores.set4, [teamSide]: Math.max(0, newScores.set4[teamSide] + delta) };
+      newScores.set4 = { ...newScores.set4, [teamSide]: normalizeVal(newScores.set4[teamSide] + delta) };
     } else if (setNum === 5) {
-      newScores.set5 = { ...newScores.set5, [teamSide]: Math.max(0, newScores.set5[teamSide] + delta) };
+      newScores.set5 = { ...newScores.set5, [teamSide]: normalizeVal(newScores.set5[teamSide] + delta) };
     }
 
     if (delta > 0) {
@@ -307,7 +317,10 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
     const m = matches.find((item) => item.id === matchId);
     if (!m) return;
 
-    const validVal = isNaN(newVal) ? 0 : Math.max(0, Math.floor(newVal));
+    const isChess = isMindSport(m.sportId || config.activeSportId, currentSport);
+    const validVal = isNaN(newVal)
+      ? 0
+      : Math.max(0, isChess ? Math.round(newVal * 2) / 2 : Math.floor(newVal));
     const newScores = { ...m.scores };
 
     if (setNum === 'pen') {
@@ -347,6 +360,30 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
       scores: newScores,
     };
     onUpdateMatch(updated);
+  };
+
+  // Quick 1-click chess/xiangqi result (1-0, 0.5-0.5, 0-1)
+  const handleQuickChessResult = (
+    targetMatch: Match,
+    homePts: number,
+    awayPts: number,
+    finishMatch: boolean = true
+  ) => {
+    if (!targetMatch) return;
+    playScoreChime();
+    const updated: Match = {
+      ...targetMatch,
+      status: finishMatch ? 'FINISHED' : 'LIVE',
+      timer: { ...targetMatch.timer, running: false },
+      scores: {
+        ...targetMatch.scores,
+        set1: { home: homePts, away: awayPts },
+      },
+    };
+    onUpdateMatch(updated);
+    if (quickScoreMatch?.id === targetMatch.id) {
+      setQuickScoreMatch(updated);
+    }
   };
 
   const handleToggleTimer = (matchId: string) => {
@@ -482,7 +519,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
             {config.activeCategoryId && config.activeCategoryId !== 'ALL' && (
               <span> · Nội dung: <strong className="text-purple-600 dark:text-purple-400">{currentSport?.categories?.find(c => c.id === config.activeCategoryId)?.name || config.activeCategoryId}</strong></span>
             )}
-            {' '}({maxSets} set · {config.year || new Date().getFullYear()})
+            {' '}({isChessOrXiangqi ? 'Ván cờ' : `${maxSets} set`} · {config.year || new Date().getFullYear()})
           </p>
         </div>
 
@@ -699,9 +736,9 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
               <div className="flex items-center justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleScoreChange(activeMatch.id, isFootball ? 1 : activeMatch.timer?.currentSet || 1, 'home', -1)}
+                  onClick={() => handleScoreChange(activeMatch.id, isFootball || isChessOrXiangqi ? 1 : activeMatch.timer?.currentSet || 1, 'home', isChessOrXiangqi ? -0.5 : -1)}
                   className="w-11 h-11 rounded-2xl bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition border border-white/10 cursor-pointer"
-                  title="Giảm 1 điểm"
+                  title={isChessOrXiangqi ? 'Giảm 0.5 điểm' : 'Giảm 1 điểm'}
                 >
                   <Minus className="w-5 h-5" />
                 </button>
@@ -709,28 +746,30 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                   <input
                     type="number"
                     min="0"
+                    step={isChessOrXiangqi ? '0.5' : '1'}
                     value={
-                      isFootball
+                      isFootball || isChessOrXiangqi
                         ? activeMatch.scores.set1.home
                         : (activeMatch.scores[`set${activeMatch.timer?.currentSet || 1}` as keyof typeof activeMatch.scores] as { home: number; away: number }).home
                     }
                     onChange={(e) => {
-                      const currentSet = isFootball ? 1 : activeMatch.timer?.currentSet || 1;
-                      handleDirectScoreSet(activeMatch.id, currentSet, 'home', parseInt(e.target.value, 10));
+                      const currentSet = isFootball || isChessOrXiangqi ? 1 : activeMatch.timer?.currentSet || 1;
+                      const parsed = isChessOrXiangqi ? parseFloat(e.target.value) : parseInt(e.target.value, 10);
+                      handleDirectScoreSet(activeMatch.id, currentSet, 'home', parsed);
                     }}
                     className="w-24 py-2 bg-slate-950/95 rounded-2xl border-2 border-sky-400/60 text-amber-300 font-mono text-3xl font-black text-center outline-none focus:ring-4 focus:ring-sky-500/40 focus:border-sky-300 transition cursor-text selection:bg-amber-400 selection:text-slate-950"
                     title="Nhập tỉ số trực tiếp từ bàn phím hoặc dùng phím mũi tên"
                   />
                   <span className="text-[10px] text-slate-400 flex items-center gap-1">
                     <Keyboard className="w-3 h-3 text-sky-400" />
-                    <span>Gõ bàn phím</span>
+                    <span>{isChessOrXiangqi ? chessSideLabels.homeShort : 'Gõ bàn phím'}</span>
                   </span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleScoreChange(activeMatch.id, isFootball ? 1 : activeMatch.timer?.currentSet || 1, 'home', 1)}
+                  onClick={() => handleScoreChange(activeMatch.id, isFootball || isChessOrXiangqi ? 1 : activeMatch.timer?.currentSet || 1, 'home', isChessOrXiangqi ? 0.5 : 1)}
                   className="w-11 h-11 rounded-2xl bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 flex items-center justify-center transition font-bold shadow-lg shadow-sky-500/20 cursor-pointer"
-                  title="Tăng 1 điểm (+1)"
+                  title={isChessOrXiangqi ? 'Tăng 0.5 điểm' : 'Tăng 1 điểm (+1)'}
                 >
                   <Plus className="w-6 h-6" />
                 </button>
@@ -740,9 +779,9 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
             {/* Center Divider / Set Selector */}
             <div className="md:col-span-1 text-center space-y-2">
               <span className="text-xs uppercase font-extrabold tracking-wider text-slate-400 block">
-                {isFootball ? 'Bàn Thắng' : `Set ${activeMatch.timer?.currentSet || 1}`}
+                {isFootball ? 'Bàn Thắng' : isChessOrXiangqi ? 'Kết Quả Ván' : `Set ${activeMatch.timer?.currentSet || 1}`}
               </span>
-              {!isFootball && (
+              {!isFootball && !isChessOrXiangqi && (
                 <div className="flex justify-center gap-1">
                   {[1, 2, 3, 4, 5].slice(0, maxSets).map((s) => (
                     <button
@@ -767,6 +806,31 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                   ))}
                 </div>
               )}
+              {isChessOrXiangqi && (
+                <div className="flex flex-col gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleQuickChessResult(activeMatch, 1, 0, true)}
+                    className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black transition cursor-pointer"
+                  >
+                    1 - 0 ({chessSideLabels.homeShort} thắng)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickChessResult(activeMatch, 0.5, 0.5, true)}
+                    className="px-2 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-black transition cursor-pointer"
+                  >
+                    ½ - ½ (Hòa)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickChessResult(activeMatch, 0, 1, true)}
+                    className="px-2 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-black transition cursor-pointer"
+                  >
+                    0 - 1 ({chessSideLabels.awayShort} thắng)
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Team Away */}
@@ -777,9 +841,9 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
               <div className="flex items-center justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleScoreChange(activeMatch.id, isFootball ? 1 : activeMatch.timer?.currentSet || 1, 'away', -1)}
+                  onClick={() => handleScoreChange(activeMatch.id, isFootball || isChessOrXiangqi ? 1 : activeMatch.timer?.currentSet || 1, 'away', isChessOrXiangqi ? -0.5 : -1)}
                   className="w-11 h-11 rounded-2xl bg-white/10 hover:bg-white/20 active:scale-95 text-white flex items-center justify-center transition border border-white/10 cursor-pointer"
-                  title="Giảm 1 điểm"
+                  title="Giảm điểm"
                 >
                   <Minus className="w-5 h-5" />
                 </button>
@@ -787,28 +851,30 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                   <input
                     type="number"
                     min="0"
+                    step={isChessOrXiangqi ? '0.5' : '1'}
                     value={
-                      isFootball
+                      isFootball || isChessOrXiangqi
                         ? activeMatch.scores.set1.away
                         : (activeMatch.scores[`set${activeMatch.timer?.currentSet || 1}` as keyof typeof activeMatch.scores] as { home: number; away: number }).away
                     }
                     onChange={(e) => {
-                      const currentSet = isFootball ? 1 : activeMatch.timer?.currentSet || 1;
-                      handleDirectScoreSet(activeMatch.id, currentSet, 'away', parseInt(e.target.value, 10));
+                      const currentSet = isFootball || isChessOrXiangqi ? 1 : activeMatch.timer?.currentSet || 1;
+                      const parsed = isChessOrXiangqi ? parseFloat(e.target.value) : parseInt(e.target.value, 10);
+                      handleDirectScoreSet(activeMatch.id, currentSet, 'away', parsed);
                     }}
                     className="w-24 py-2 bg-slate-950/95 rounded-2xl border-2 border-sky-400/60 text-amber-300 font-mono text-3xl font-black text-center outline-none focus:ring-4 focus:ring-sky-500/40 focus:border-sky-300 transition cursor-text selection:bg-amber-400 selection:text-slate-950"
                     title="Nhập tỉ số trực tiếp từ bàn phím hoặc dùng phím mũi tên"
                   />
                   <span className="text-[10px] text-slate-400 flex items-center gap-1">
                     <Keyboard className="w-3 h-3 text-sky-400" />
-                    <span>Gõ bàn phím</span>
+                    <span>{isChessOrXiangqi ? chessSideLabels.awayShort : 'Gõ bàn phím'}</span>
                   </span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleScoreChange(activeMatch.id, isFootball ? 1 : activeMatch.timer?.currentSet || 1, 'away', 1)}
+                  onClick={() => handleScoreChange(activeMatch.id, isFootball || isChessOrXiangqi ? 1 : activeMatch.timer?.currentSet || 1, 'away', isChessOrXiangqi ? 0.5 : 1)}
                   className="w-11 h-11 rounded-2xl bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 flex items-center justify-center transition font-bold shadow-lg shadow-sky-500/20 cursor-pointer"
-                  title="Tăng 1 điểm (+1)"
+                  title={isChessOrXiangqi ? 'Tăng 0.5 điểm' : 'Tăng 1 điểm (+1)'}
                 >
                   <Plus className="w-6 h-6" />
                 </button>
@@ -816,7 +882,8 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
             </div>
           </div>
 
-          {/* Full Set Keyboard Input Matrix */}
+          {/* Full Set Keyboard Input Matrix (hidden for Chess/Xiangqi where 1 - 0 / ½ - ½ / 0 - 1 is used) */}
+          {!isChessOrXiangqi && (
           <div className="pt-4 border-t border-white/10 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between text-xs gap-2">
               <span className="font-extrabold text-sky-300 flex items-center gap-1.5 uppercase tracking-wider text-[11px] sm:text-xs">
@@ -943,6 +1010,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
               )}
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -1076,10 +1144,19 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
           </div>
         ) : (
           filteredMatches.map((m) => {
+            const mIsChess = isMindSport(m.sportId || config.activeSportId, currentSport) || Boolean(m.isBye);
+            const mChessSides = getMindSportSideLabels(m.sportId || config.activeSportId, currentSport);
             let scoreSummary = '';
             let isHomeWin = false, isAwayWin = false;
 
-            if (isFootball) {
+            if (mIsChess) {
+              const hs = m.scores.set1.home;
+              const as = m.scores.set1.away;
+              const fmt = (v: number) => (v === 0.5 ? '½' : `${v}`);
+              scoreSummary = m.isBye || isByeTeam(m.away) ? `${fmt(hs)} - 0` : `${fmt(hs)} - ${fmt(as)}`;
+              if (hs > as) isHomeWin = true;
+              else if (as > hs) isAwayWin = true;
+            } else if (isFootball) {
               scoreSummary = `${m.scores.set1.home} : ${m.scores.set1.away}`;
               if (m.scores.pen.played) {
                 scoreSummary += ` (Pen: ${m.scores.pen.home}-${m.scores.pen.away})`;
@@ -1247,21 +1324,72 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                 {/* Scoreboard Row */}
                 <div className="grid grid-cols-7 items-center">
                   <div className={`col-span-3 text-right pr-4 font-bold text-sm sm:text-base ${isHomeWin ? 'text-sky-600 dark:text-sky-400 font-extrabold' : 'text-slate-800 dark:text-slate-200'}`}>
+                    {mIsChess && <span className="mr-1.5 text-xs" title={mChessSides.homeLabel}>{mChessSides.homeIcon}</span>}
                     {m.home.name}
                   </div>
                   <div className="col-span-1 text-center py-2 px-3 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Tỉ số</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                      {m.isBye ? 'Bye' : 'Tỉ số'}
+                    </span>
                     <span className="font-mono text-lg font-black text-slate-900 dark:text-white">
                       {scoreSummary}
                     </span>
                   </div>
                   <div className={`col-span-3 text-left pl-4 font-bold text-sm sm:text-base ${isAwayWin ? 'text-sky-600 dark:text-sky-400 font-extrabold' : 'text-slate-800 dark:text-slate-200'}`}>
-                    {m.away.name}
+                    {mIsChess && !m.isBye && !isByeTeam(m.away) && (
+                      <span className="mr-1.5 text-xs" title={mChessSides.awayLabel}>{mChessSides.awayIcon}</span>
+                    )}
+                    {m.isBye || isByeTeam(m.away) ? (
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                        MIỄN ĐẤU (+1đ)
+                      </span>
+                    ) : (
+                      m.away.name
+                    )}
                   </div>
                 </div>
 
-                {/* Set details summary */}
-                {!isFootball && (
+                {/* Quick 1-click Chess Result Bar or Set details summary */}
+                {mIsChess ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-semibold">
+                        {mChessSides.homeIcon} {mChessSides.homeShort} vs {mChessSides.awayIcon} {mChessSides.awayShort}
+                      </span>
+                      {m.schedulingFormat === 'swiss' && (
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
+                          Hệ Thụy Sĩ
+                        </span>
+                      )}
+                    </div>
+                    {canScore && canManageMatch(m) && !m.isBye && !isByeTeam(m.away) && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-slate-400">Chốt nhanh:</span>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickChessResult(m, 1, 0, true)}
+                          className="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold border border-emerald-200 dark:border-emerald-800 cursor-pointer"
+                        >
+                          1 - 0
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickChessResult(m, 0.5, 0.5, true)}
+                          className="px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-bold border border-amber-200 dark:border-amber-800 cursor-pointer"
+                        >
+                          ½ - ½
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickChessResult(m, 0, 1, true)}
+                          className="px-2 py-0.5 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 font-bold border border-sky-200 dark:border-sky-800 cursor-pointer"
+                        >
+                          0 - 1
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : !isFootball && (
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500">
                     {[1, 2, 3, 4, 5].slice(0, maxSets).map((s) => {
                       const sc = m.scores[`set${s}` as keyof typeof m.scores] as { home: number; away: number };
@@ -1295,6 +1423,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
         isOpen={isScheduleGeneratorModalOpen}
         onClose={() => setIsScheduleGeneratorModalOpen(false)}
         teams={teams}
+        athletes={athletes}
         matches={matches}
         config={config}
         sports={sports}
@@ -1484,8 +1613,34 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                   <span className="text-[11px] text-sky-600 dark:text-sky-400 font-semibold">Phím Tab nhảy ô</span>
                 </div>
 
+                {isChessOrXiangqi && (
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleQuickChessResult(quickScoreMatch, 1, 0, true)}
+                      className="py-2 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                    >
+                      1 - 0 ({chessSideLabels.homeShort} thắng)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickChessResult(quickScoreMatch, 0.5, 0.5, true)}
+                      className="py-2 px-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
+                    >
+                      ½ - ½ (Hòa)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickChessResult(quickScoreMatch, 0, 1, true)}
+                      className="py-2 px-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer"
+                    >
+                      0 - 1 ({chessSideLabels.awayShort} thắng)
+                    </button>
+                  </div>
+                )}
+
                 <div className="space-y-2">
-                  {[1, 2, 3, 4, 5].slice(0, isFootball ? 1 : maxSets).map((s) => {
+                  {[1, 2, 3, 4, 5].slice(0, isFootball || isChessOrXiangqi ? 1 : maxSets).map((s) => {
                     const setKey = `set${s}` as 'set1' | 'set2' | 'set3' | 'set4' | 'set5';
                     const setScore = quickScoreMatch.scores[setKey];
 
@@ -1495,7 +1650,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                         className="flex items-center justify-between p-2.5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 gap-2 sm:gap-3"
                       >
                         <div className="w-14 sm:w-16 text-xs font-bold text-slate-700 dark:text-slate-300 shrink-0">
-                          Set {s}
+                          {isChessOrXiangqi ? 'Ván đấu' : isFootball ? 'Tỉ số' : `Set ${s}`}
                         </div>
                         <div className="flex-1 flex items-center justify-end gap-2">
                           <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 truncate max-w-[90px] sm:max-w-[120px]" title={quickScoreMatch.home.name}>
@@ -1504,9 +1659,13 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                           <input
                             type="number"
                             min="0"
+                            step={isChessOrXiangqi ? '0.5' : '1'}
                             value={setScore?.home ?? 0}
                             onChange={(e) => {
-                              const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                              const rawVal = isChessOrXiangqi
+                                ? parseFloat(e.target.value)
+                                : parseInt(e.target.value, 10);
+                              const val = Math.max(0, isNaN(rawVal) ? 0 : rawVal);
                               const newScores = { ...quickScoreMatch.scores };
                               if (s === 1) newScores.set1 = { ...newScores.set1, home: val };
                               else if (s === 2) newScores.set2 = { ...newScores.set2, home: val };
@@ -1534,9 +1693,13 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                           <input
                             type="number"
                             min="0"
+                            step={isChessOrXiangqi ? '0.5' : '1'}
                             value={setScore?.away ?? 0}
                             onChange={(e) => {
-                              const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                              const rawVal = isChessOrXiangqi
+                                ? parseFloat(e.target.value)
+                                : parseInt(e.target.value, 10);
+                              const val = Math.max(0, isNaN(rawVal) ? 0 : rawVal);
                               const newScores = { ...quickScoreMatch.scores };
                               if (s === 1) newScores.set1 = { ...newScores.set1, away: val };
                               else if (s === 2) newScores.set2 = { ...newScores.set2, away: val };

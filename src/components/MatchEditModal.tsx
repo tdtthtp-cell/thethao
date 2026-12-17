@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Edit3, AlertCircle, Hash, Trash2 } from 'lucide-react';
 import { Match, MatchSetScores, MatchStatus, Team, TournamentConfig } from '../types';
+import { getMindSportSideLabels, isMindSport } from '../services/initialData';
 
 interface MatchEditModalProps {
   match: Match | null;
@@ -53,7 +54,9 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const hasTeamsDropdown = teams.length >= 2;
-  const isFootball = config.activeSportId === 'football';
+  const isFootball = (match.sportId || config.activeSportId) === 'football';
+  const isChessOrXiangqi = isMindSport(match.sportId || config.activeSportId);
+  const chessSides = getMindSportSideLabels(match.sportId || config.activeSportId);
   const maxSets = config.matchSetsRule || 3;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -78,20 +81,26 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
     }
 
     const homeTeam: Team =
-      (hasTeamsDropdown ? teams.find((t) => t.id === homeId) : null) || {
-        id: match.home.id || 'T_' + Date.now() + '_home',
-        name: finalHomeName,
-        group: stage,
-        color: '#0284c7',
-      };
+      (hasTeamsDropdown ? teams.find((t) => t.id === homeId) : null) ||
+      (homeId === match.home.id
+        ? { ...match.home, name: finalHomeName }
+        : {
+            id: match.home.id || 'T_' + Date.now() + '_home',
+            name: finalHomeName,
+            group: stage,
+            color: '#0284c7',
+          });
 
     const awayTeam: Team =
-      (hasTeamsDropdown ? teams.find((t) => t.id === awayId) : null) || {
-        id: match.away.id || 'T_' + Date.now() + '_away',
-        name: finalAwayName,
-        group: stage,
-        color: '#059669',
-      };
+      (hasTeamsDropdown ? teams.find((t) => t.id === awayId) : null) ||
+      (awayId === match.away.id
+        ? { ...match.away, name: finalAwayName }
+        : {
+            id: match.away.id || 'T_' + Date.now() + '_away',
+            name: finalAwayName,
+            group: stage,
+            color: '#059669',
+          });
 
     const updated: Match = {
       ...match,
@@ -170,6 +179,9 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
                 onChange={(e) => setStage(e.target.value)}
                 className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl outline-none"
               >
+                {stage && !config.customGroups.includes(stage) && (
+                  <option value={stage}>{stage}</option>
+                )}
                 {config.customGroups.map((g) => (
                   <option key={g} value={g}>
                     {g}
@@ -206,14 +218,14 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
             </div>
             <div>
               <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
-                Sân Đấu
+                {isChessOrXiangqi ? 'Bàn Đấu / Phòng Cờ' : 'Sân Đấu'}
               </label>
               <input
                 type="text"
                 required
                 value={pitch}
                 onChange={(e) => setPitch(e.target.value)}
-                placeholder="VD: Sân 1, Sân NTĐ"
+                placeholder={isChessOrXiangqi ? 'VD: Bàn 1 (Điểm chính)' : 'VD: Sân 1, Sân NTĐ'}
                 className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl outline-none"
               />
             </div>
@@ -222,7 +234,7 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
-                Đội Nhà (Home) *
+                {isChessOrXiangqi ? `${chessSides.homeIcon} ${chessSides.homeLabel} *` : 'Đội Nhà (Home) *'}
               </label>
               {hasTeamsDropdown ? (
                 <select
@@ -234,6 +246,11 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
                   }}
                   className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl outline-none font-bold"
                 >
+                  {match.home.id && !teams.some((t) => t.id === match.home.id) && (
+                    <option value={match.home.id}>
+                      {match.home.name} ({match.home.group || 'Kỳ thủ'})
+                    </option>
+                  )}
                   {teams.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name} ({t.group})
@@ -254,7 +271,7 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
 
             <div>
               <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
-                Đội Khách (Away) *
+                {isChessOrXiangqi ? `${chessSides.awayIcon} ${chessSides.awayLabel} *` : 'Đội Khách (Away) *'}
               </label>
               {hasTeamsDropdown ? (
                 <select
@@ -266,6 +283,11 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
                   }}
                   className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl outline-none font-bold"
                 >
+                  {match.away.id && !teams.some((t) => t.id === match.away.id) && (
+                    <option value={match.away.id}>
+                      {match.away.name} ({match.away.group || 'Kỳ thủ'})
+                    </option>
+                  )}
                   {teams.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name} ({t.group})
@@ -357,7 +379,78 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
             </div>
 
             <div className="space-y-2">
-              {isFootball ? (
+              {isChessOrXiangqi ? (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScores((prev) => ({ ...prev, set1: { home: 1, away: 0 } }));
+                        setStatus('FINISHED');
+                      }}
+                      className="py-1.5 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                    >
+                      1 - 0 ({chessSides.homeShort} thắng)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScores((prev) => ({ ...prev, set1: { home: 0.5, away: 0.5 } }));
+                        setStatus('FINISHED');
+                      }}
+                      className="py-1.5 px-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer"
+                    >
+                      ½ - ½ (Hòa)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScores((prev) => ({ ...prev, set1: { home: 0, away: 1 } }));
+                        setStatus('FINISHED');
+                      }}
+                      className="py-1.5 px-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer"
+                    >
+                      0 - 1 ({chessSides.awayShort} thắng)
+                    </button>
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                      Điểm ván cờ (hỗ trợ 0.5):
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={scores.set1.home}
+                        onChange={(e) => {
+                          const val = Math.max(0, parseFloat(e.target.value) || 0);
+                          setScores((prev) => ({
+                            ...prev,
+                            set1: { ...prev.set1, home: val },
+                          }));
+                        }}
+                        className="w-20 px-2 py-1.5 text-center font-mono font-bold text-base bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg outline-none focus:ring-2 focus:ring-sky-500"
+                      />
+                      <span className="font-bold text-slate-400">-</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={scores.set1.away}
+                        onChange={(e) => {
+                          const val = Math.max(0, parseFloat(e.target.value) || 0);
+                          setScores((prev) => ({
+                            ...prev,
+                            set1: { ...prev.set1, away: val },
+                          }));
+                        }}
+                        className="w-20 px-2 py-1.5 text-center font-mono font-bold text-base bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg outline-none focus:ring-2 focus:ring-sky-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : isFootball ? (
                 <div className="grid grid-cols-2 gap-3">
                   <div className="bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
                     <span className="block text-[11px] font-semibold text-slate-500 mb-1">Hiệp Chính (Bàn Thắng)</span>

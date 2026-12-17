@@ -176,7 +176,11 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
           <div className="text-lg font-black text-slate-900 dark:text-white truncate">
             {currentSport?.name || 'Bóng chuyền'}
           </div>
-          <p className="text-[11px] text-slate-400">Tối đa {currentSport?.maxSets || 3} set</p>
+          <p className="text-[11px] text-slate-400">
+            {currentSport?.id === 'xiangqi' || currentSport?.id === 'chess'
+              ? 'Hệ Thụy Sĩ / Vòng tròn theo ván'
+              : `Tối đa ${currentSport?.maxSets || 3} set`}
+          </p>
         </div>
       </div>
 

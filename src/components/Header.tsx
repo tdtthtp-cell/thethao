@@ -77,6 +77,8 @@ const getSportEmoji = (id: string, code: string = ''): string => {
   if (s.includes('table') || s.includes('ban')) return '🏓';
   if (s.includes('shuttle') || s.includes('da cau')) return '👟';
   if (s.includes('tug') || s.includes('keo co')) return '🪢';
+  if (s.includes('xiangqi') || s.includes('tuong')) return '🏮';
+  if (s.includes('chess') || s.includes('vua')) return '♔';
   return '🏆';
 };
 
