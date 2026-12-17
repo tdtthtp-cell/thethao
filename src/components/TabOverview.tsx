@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Trophy,
   Users,
@@ -11,10 +11,17 @@ import {
   Award,
   Zap,
 } from 'lucide-react';
-import { Athlete, Match, Sport, Team, TournamentConfig } from '../types';
+import { Athlete, Match, Sport, Team, Tournament, TournamentConfig } from '../types';
+import {
+  getEffectiveAthleteScope,
+  matchesCategoryScope,
+  matchesSportScope,
+  matchesTournamentScope,
+} from '../services/initialData';
 
 interface TabOverviewProps {
   config: TournamentConfig;
+  tournaments?: Tournament[];
   sports: Sport[];
   teams: Team[];
   athletes: Athlete[];
@@ -25,6 +32,7 @@ interface TabOverviewProps {
 
 export const TabOverview: React.FC<TabOverviewProps> = ({
   config,
+  tournaments = [],
   sports,
   teams,
   athletes,
@@ -32,17 +40,60 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
   onNavigateTab,
   onOpenMatchMinutes,
 }) => {
-  const currentSport = sports.find((s) => s.id === config.activeSportId) || sports[0];
-  const liveMatches = matches.filter((m) => m.status === 'LIVE');
-  const upcomingMatches = matches.filter((m) => m.status === 'UPCOMING');
-  const finishedMatches = matches.filter((m) => m.status === 'FINISHED');
+  const isAllTournaments = config.activeTournamentId === 'ALL';
+  const activeTournament = !isAllTournaments
+    ? tournaments.find((t) => t.id === config.activeTournamentId) || tournaments[0]
+    : null;
+  const isAllSports = config.activeSportId === 'ALL';
+  const currentSport = isAllSports
+    ? undefined
+    : sports.find((s) => s.id === config.activeSportId) || sports[0];
+
+  const scopedTeams = useMemo(
+    () =>
+      teams.filter(
+        (t) =>
+          matchesTournamentScope(t.tournamentId, config.activeTournamentId) &&
+          matchesSportScope(t.sportId, config.activeSportId) &&
+          matchesCategoryScope(t.categoryId, t.gender, config.activeCategoryId, currentSport)
+      ),
+    [teams, config.activeTournamentId, config.activeSportId, config.activeCategoryId, currentSport]
+  );
+
+  const scopedAthletes = useMemo(
+    () =>
+      athletes.filter((a) => {
+        const sc = getEffectiveAthleteScope(a, teams);
+        return (
+          matchesTournamentScope(sc.tournamentId, config.activeTournamentId) &&
+          matchesSportScope(sc.sportId, config.activeSportId) &&
+          matchesCategoryScope(sc.categoryId, sc.gender, config.activeCategoryId, currentSport)
+        );
+      }),
+    [athletes, teams, config.activeTournamentId, config.activeSportId, config.activeCategoryId, currentSport]
+  );
+
+  const scopedMatches = useMemo(
+    () =>
+      matches.filter(
+        (m) =>
+          matchesTournamentScope(m.tournamentId, config.activeTournamentId) &&
+          matchesSportScope(m.sportId, config.activeSportId) &&
+          matchesCategoryScope(m.categoryId, undefined, config.activeCategoryId, currentSport)
+      ),
+    [matches, config.activeTournamentId, config.activeSportId, config.activeCategoryId, currentSport]
+  );
+
+  const liveMatches = scopedMatches.filter((m) => m.status === 'LIVE');
+  const upcomingMatches = scopedMatches.filter((m) => m.status === 'UPCOMING');
+  const finishedMatches = scopedMatches.filter((m) => m.status === 'FINISHED');
 
   // Top Scorers / MVP Athletes
-  const topScorers = [...athletes]
+  const topScorers = [...scopedAthletes]
     .sort((a, b) => b.goalsOrPoints - a.goalsOrPoints)
     .slice(0, 5);
 
-  const topMvps = [...athletes]
+  const topMvps = [...scopedAthletes]
     .sort((a, b) => b.mvpCount - a.mvpCount)
     .slice(0, 3);
 
@@ -58,19 +109,25 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
             </div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-xs font-bold text-amber-300 backdrop-blur-md border border-amber-500/30">
               <Calendar className="w-3.5 h-3.5 text-amber-400" />
-              <span>Năm thi đấu: {config.year || new Date().getFullYear()}</span>
+              <span>
+                {isAllTournaments
+                  ? `Quản lý ${tournaments.length} giải đấu`
+                  : `Năm thi đấu: ${activeTournament?.year || config.year || new Date().getFullYear()}`}
+              </span>
             </div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-purple-500/20 px-3 py-1 text-xs font-bold text-purple-300 backdrop-blur-md border border-purple-500/30">
               <span>{currentSport?.icon || '🏆'}</span>
-              <span>{currentSport?.name || 'Bóng chuyền'}</span>
-              {config.activeCategoryId && config.activeCategoryId !== 'ALL' && (
+              <span>{isAllSports ? 'Tất cả các môn' : currentSport?.name || 'Bóng chuyền'}</span>
+              {!isAllSports && config.activeCategoryId && config.activeCategoryId !== 'ALL' && (
                 <span>({currentSport?.categories?.find(c => c.id === config.activeCategoryId)?.name || config.activeCategoryId})</span>
               )}
             </div>
           </div>
 
           <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight text-white leading-tight text-center uppercase">
-            {config.tournamentName}
+            {isAllTournaments
+              ? 'HỆ THỐNG QUẢN LÝ NHIỀU GIẢI ĐẤU'
+              : activeTournament?.name || config.tournamentName}
           </h2>
 
           <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-2xl mx-auto text-center">
@@ -90,14 +147,14 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
               className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-4 py-2.5 text-xs font-bold text-slate-200 hover:bg-white/20 transition backdrop-blur-xs cursor-pointer"
             >
               <Shield className="w-3.5 h-3.5 text-sky-400" />
-              <span>Danh Sách Đội ({teams.length})</span>
+              <span>Danh Sách Đội ({scopedTeams.length})</span>
             </button>
             <button
               onClick={() => onNavigateTab('athletes')}
               className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-4 py-2.5 text-xs font-bold text-slate-200 hover:bg-white/20 transition backdrop-blur-xs cursor-pointer"
             >
               <Users className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Hồ Sơ VĐV ({athletes.length})</span>
+              <span>Hồ Sơ VĐV ({scopedAthletes.length})</span>
             </button>
             <button
               onClick={() => onNavigateTab('standings')}
@@ -127,8 +184,8 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
               <Shield className="w-4 h-4" />
             </span>
           </div>
-          <div className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-            {teams.length}
+          <div className="text-2xl font-black text-slate-900 dark:text-white font-mono tabular-nums">
+            {scopedTeams.length}
           </div>
           <p className="text-[11px] text-slate-400">{config.customGroups.length} khối / bảng thi đấu</p>
         </div>
@@ -143,11 +200,11 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
               <Users className="w-4 h-4" />
             </span>
           </div>
-          <div className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-            {athletes.length}
+          <div className="text-2xl font-black text-slate-900 dark:text-white font-mono tabular-nums">
+            {scopedAthletes.length}
           </div>
           <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">
-            {athletes.filter((a) => a.status === 'approved').length} hồ sơ đã duyệt
+            {scopedAthletes.filter((a) => a.status === 'approved').length} hồ sơ đã duyệt
           </p>
         </div>
 
@@ -158,8 +215,8 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
               <Calendar className="w-4 h-4" />
             </span>
           </div>
-          <div className="text-2xl font-black text-slate-900 dark:text-white font-mono">
-            {finishedMatches.length} / {matches.length}
+          <div className="text-2xl font-black text-slate-900 dark:text-white font-mono tabular-nums">
+            {finishedMatches.length} / {scopedMatches.length}
           </div>
           <p className="text-[11px] text-slate-400">
             {liveMatches.length > 0 ? `${liveMatches.length} trận đang diễn ra` : 'Không có trận LIVE'}
@@ -174,10 +231,12 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
             </span>
           </div>
           <div className="text-lg font-black text-slate-900 dark:text-white truncate">
-            {currentSport?.name || 'Bóng chuyền'}
+            {isAllSports ? 'Tất cả các môn' : currentSport?.name || 'Bóng chuyền'}
           </div>
           <p className="text-[11px] text-slate-400">
-            {currentSport?.id === 'xiangqi' || currentSport?.id === 'chess'
+            {isAllSports
+              ? `${sports.length} môn thi đấu trong hệ thống`
+              : currentSport?.id === 'xiangqi' || currentSport?.id === 'chess'
               ? 'Hệ Thụy Sĩ / Vòng tròn theo ván'
               : `Tối đa ${currentSport?.maxSets || 3} set`}
           </p>
@@ -257,7 +316,7 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
               onClick={() => onNavigateTab('matches')}
               className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline flex items-center gap-1"
             >
-              <span>Xem tất cả ({matches.length})</span>
+              <span>Xem tất cả ({scopedMatches.length})</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>

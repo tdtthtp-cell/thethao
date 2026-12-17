@@ -19,6 +19,7 @@ import {
   NotificationItem,
   Sport,
   Team,
+  Tournament,
   TournamentConfig,
   UserAccount,
 } from '../types';
@@ -78,6 +79,7 @@ export async function testFirestoreConnection(): Promise<boolean> {
 
 // Collections
 const CONFIG_COL = 'config';
+const TOURNAMENTS_COL = 'tournaments';
 const SPORTS_COL = 'sports';
 const TEAMS_COL = 'teams';
 const ATHLETES_COL = 'athletes';
@@ -133,6 +135,7 @@ const DEFAULT_ADMIN_USER: UserAccount = {
 // 1. Subscribe to Real-Time Firestore Sync
 export function subscribeToFirestore(callbacks: {
   onConfigChange?: (config: TournamentConfig) => void;
+  onTournamentsChange?: (tournaments: Tournament[]) => void;
   onSportsChange?: (sports: Sport[]) => void;
   onTeamsChange?: (teams: Team[]) => void;
   onAthletesChange?: (athletes: Athlete[]) => void;
@@ -162,6 +165,19 @@ export function subscribeToFirestore(callbacks: {
       }
     );
     unsubs.push(unsubConfig);
+
+    // Tournaments listener
+    const unsubTournaments = onSnapshot(
+      collection(db, TOURNAMENTS_COL),
+      (snap) => {
+        if (!snap.empty && callbacks.onTournamentsChange) {
+          const items = snap.docs.map((d) => d.data() as Tournament);
+          callbacks.onTournamentsChange(items);
+        }
+      },
+      (err) => console.warn('Firestore tournaments listener warning:', err)
+    );
+    unsubs.push(unsubTournaments);
 
     // Sports listener
     const unsubSports = onSnapshot(
@@ -311,6 +327,27 @@ export async function syncConfigToFirestore(config: TournamentConfig) {
     await setDoc(doc(db, CONFIG_COL, 'tournament'), cleaned, { merge: true });
   } catch (err) {
     console.error('Error syncing config to Firestore:', err);
+    throw err;
+  }
+}
+
+export async function syncTournamentToFirestore(tournament: Tournament) {
+  if (!firestoreWriteAllowed) return;
+  try {
+    const cleaned = cleanForFirestore(tournament);
+    await setDoc(doc(db, TOURNAMENTS_COL, tournament.id), cleaned, { merge: true });
+  } catch (err) {
+    console.error('Error syncing tournament to Firestore:', err);
+    throw err;
+  }
+}
+
+export async function deleteTournamentFromFirestore(tournamentId: string) {
+  if (!firestoreWriteAllowed) return;
+  try {
+    await deleteDoc(doc(db, TOURNAMENTS_COL, tournamentId));
+  } catch (err) {
+    console.error('Error deleting tournament from Firestore:', err);
     throw err;
   }
 }
@@ -585,6 +622,7 @@ export async function clearAllAuditLogsFromFirestore(logIds: string[]) {
  */
 export async function syncFullTournamentToFirestore(state: {
   config?: TournamentConfig;
+  tournaments?: Tournament[];
   sports?: Sport[];
   teams?: Team[];
   athletes?: Athlete[];
@@ -630,6 +668,7 @@ export async function syncFullTournamentToFirestore(state: {
     }
   };
 
+  if (state.tournaments) await syncCollection(TOURNAMENTS_COL, state.tournaments);
   if (state.sports) await syncCollection(SPORTS_COL, state.sports);
   if (state.teams) await syncCollection(TEAMS_COL, state.teams);
   if (state.athletes) await syncCollection(ATHLETES_COL, state.athletes);

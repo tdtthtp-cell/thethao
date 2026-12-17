@@ -1,11 +1,18 @@
 import React, { useState } from 'react';
 import { X, Edit3, AlertCircle, Hash, Trash2 } from 'lucide-react';
-import { Match, MatchSetScores, MatchStatus, Team, TournamentConfig } from '../types';
-import { getMindSportSideLabels, isMindSport } from '../services/initialData';
+import { Match, MatchSetScores, MatchStatus, Team, Tournament, TournamentConfig } from '../types';
+import {
+  DEFAULT_TOURNAMENT_ID,
+  getMindSportSideLabels,
+  isMindSport,
+  matchesSportScope,
+  matchesTournamentScope,
+} from '../services/initialData';
 
 interface MatchEditModalProps {
   match: Match | null;
   teams: Team[];
+  tournaments?: Tournament[];
   config: TournamentConfig;
   isOpen: boolean;
   onClose: () => void;
@@ -16,6 +23,7 @@ interface MatchEditModalProps {
 export const MatchEditModal: React.FC<MatchEditModalProps> = ({
   match,
   teams,
+  tournaments = [],
   config,
   isOpen,
   onClose,
@@ -53,10 +61,25 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
   const [notes, setNotes] = useState(match.notes || '');
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const hasTeamsDropdown = teams.length >= 2;
-  const isFootball = (match.sportId || config.activeSportId) === 'football';
-  const isChessOrXiangqi = isMindSport(match.sportId || config.activeSportId);
-  const chessSides = getMindSportSideLabels(match.sportId || config.activeSportId);
+  const effectiveTourId =
+    match.tournamentId ||
+    (config.activeTournamentId && config.activeTournamentId !== 'ALL'
+      ? config.activeTournamentId
+      : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID);
+  const effectiveTourObj = tournaments.find((t) => t.id === effectiveTourId);
+  const effectiveSportId = match.sportId || config.activeSportId;
+
+  const scopedTeamsCandidate = teams.filter(
+    (t) =>
+      matchesTournamentScope(t.tournamentId, effectiveTourId) &&
+      matchesSportScope(t.sportId, effectiveSportId)
+  );
+  const dropdownTeams = scopedTeamsCandidate.length >= 2 ? scopedTeamsCandidate : teams;
+
+  const hasTeamsDropdown = dropdownTeams.length >= 2;
+  const isFootball = effectiveSportId === 'football';
+  const isChessOrXiangqi = isMindSport(effectiveSportId);
+  const chessSides = getMindSportSideLabels(effectiveSportId);
   const maxSets = config.matchSetsRule || 3;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -64,10 +87,10 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
     setValidationError(null);
 
     const finalHomeName = hasTeamsDropdown
-      ? (teams.find((t) => t.id === homeId)?.name || homeName).trim()
+      ? (dropdownTeams.find((t) => t.id === homeId)?.name || homeName).trim()
       : homeName.trim();
     const finalAwayName = hasTeamsDropdown
-      ? (teams.find((t) => t.id === awayId)?.name || awayName).trim()
+      ? (dropdownTeams.find((t) => t.id === awayId)?.name || awayName).trim()
       : awayName.trim();
 
     if (!finalHomeName || !finalAwayName) {
@@ -81,7 +104,7 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
     }
 
     const homeTeam: Team =
-      (hasTeamsDropdown ? teams.find((t) => t.id === homeId) : null) ||
+      (hasTeamsDropdown ? dropdownTeams.find((t) => t.id === homeId) : null) ||
       (homeId === match.home.id
         ? { ...match.home, name: finalHomeName }
         : {
@@ -92,7 +115,7 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
           });
 
     const awayTeam: Team =
-      (hasTeamsDropdown ? teams.find((t) => t.id === awayId) : null) ||
+      (hasTeamsDropdown ? dropdownTeams.find((t) => t.id === awayId) : null) ||
       (awayId === match.away.id
         ? { ...match.away, name: finalAwayName }
         : {
@@ -104,6 +127,8 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
 
     const updated: Match = {
       ...match,
+      tournamentId: match.tournamentId || effectiveTourId,
+      tournamentName: match.tournamentName || effectiveTourObj?.name || config.tournamentName,
       code: code.trim(),
       stage,
       pitch: pitch.trim(),
@@ -241,17 +266,17 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
                   value={homeId}
                   onChange={(e) => {
                     setHomeId(e.target.value);
-                    const sel = teams.find((t) => t.id === e.target.value);
+                    const sel = dropdownTeams.find((t) => t.id === e.target.value);
                     if (sel) setHomeName(sel.name);
                   }}
                   className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl outline-none font-bold"
                 >
-                  {match.home.id && !teams.some((t) => t.id === match.home.id) && (
+                  {match.home.id && !dropdownTeams.some((t) => t.id === match.home.id) && (
                     <option value={match.home.id}>
                       {match.home.name} ({match.home.group || 'Kỳ thủ'})
                     </option>
                   )}
-                  {teams.map((t) => (
+                  {dropdownTeams.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name} ({t.group})
                     </option>
@@ -278,17 +303,17 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
                   value={awayId}
                   onChange={(e) => {
                     setAwayId(e.target.value);
-                    const sel = teams.find((t) => t.id === e.target.value);
+                    const sel = dropdownTeams.find((t) => t.id === e.target.value);
                     if (sel) setAwayName(sel.name);
                   }}
                   className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl outline-none font-bold"
                 >
-                  {match.away.id && !teams.some((t) => t.id === match.away.id) && (
+                  {match.away.id && !dropdownTeams.some((t) => t.id === match.away.id) && (
                     <option value={match.away.id}>
                       {match.away.name} ({match.away.group || 'Kỳ thủ'})
                     </option>
                   )}
-                  {teams.map((t) => (
+                  {dropdownTeams.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name} ({t.group})
                     </option>

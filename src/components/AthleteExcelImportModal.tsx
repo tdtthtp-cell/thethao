@@ -22,7 +22,14 @@ import {
   Lock,
   LogIn,
 } from 'lucide-react';
-import { Athlete, Team, UserProfile } from '../types';
+import { Athlete, Sport, Team, Tournament, TournamentConfig, UserProfile } from '../types';
+import {
+  DEFAULT_TOURNAMENT_ID,
+  matchesCategoryScope,
+  matchesSportScope,
+  matchesTournamentScope,
+  sortSportsByOrder,
+} from '../services/initialData';
 import {
   downloadAthleteImportTemplateExcel,
   parseAthletesFromExcel,
@@ -36,6 +43,9 @@ interface AthleteExcelImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   teams: Team[];
+  tournaments?: Tournament[];
+  sports?: Sport[];
+  config?: TournamentConfig;
   initialTeamFilter?: string;
   existingAthletesCount?: number;
   user?: UserProfile;
@@ -51,6 +61,9 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
   isOpen,
   onClose,
   teams,
+  tournaments = [],
+  sports = [],
+  config,
   initialTeamFilter,
   existingAthletesCount = 0,
   user,
@@ -80,6 +93,38 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
   const [searchFilter, setSearchFilter] = useState('');
   const [teamFilter, setTeamFilter] = useState('ALL');
 
+  const orderedSports = useMemo(
+    () => sortSportsByOrder(sports, config?.sportOrder),
+    [sports, config?.sportOrder]
+  );
+
+  const [importTournamentId, setImportTournamentId] = useState<string>(
+    config?.activeTournamentId && config.activeTournamentId !== 'ALL'
+      ? config.activeTournamentId
+      : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID
+  );
+  const [importSportId, setImportSportId] = useState<string>(
+    config?.activeSportId && config.activeSportId !== 'ALL' ? config.activeSportId : 'volleyball'
+  );
+  const [importCategoryId, setImportCategoryId] = useState<string>(
+    config?.activeCategoryId || 'ALL'
+  );
+
+  const activeImportSport = useMemo(
+    () => orderedSports.find((s) => s.id === importSportId) || null,
+    [orderedSports, importSportId]
+  );
+
+  const scopedTeams = useMemo(() => {
+    const list = teams.filter(
+      (t) =>
+        matchesTournamentScope(t.tournamentId, importTournamentId) &&
+        matchesSportScope(t.sportId, importSportId) &&
+        matchesCategoryScope(t.categoryId, t.gender, importCategoryId, activeImportSport)
+    );
+    return list.length > 0 ? list : teams;
+  }, [teams, importTournamentId, importSportId, importCategoryId, activeImportSport]);
+
   // Selected default team when importing
   const [targetTeamId, setTargetTeamId] = useState<string>('');
 
@@ -98,13 +143,35 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
   useEffect(() => {
     if (isOpen) {
       setErrorMessage(null);
+      const initTour =
+        config?.activeTournamentId && config.activeTournamentId !== 'ALL'
+          ? config.activeTournamentId
+          : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID;
+      const initSport =
+        config?.activeSportId && config.activeSportId !== 'ALL' ? config.activeSportId : 'volleyball';
+      const initCat = config?.activeCategoryId || 'ALL';
+      setImportTournamentId(initTour);
+      setImportSportId(initSport);
+      setImportCategoryId(initCat);
+
+      const sportObj = orderedSports.find((s) => s.id === initSport) || null;
+      const initialScoped = teams.filter(
+        (t) =>
+          matchesTournamentScope(t.tournamentId, initTour) &&
+          matchesSportScope(t.sportId, initSport) &&
+          matchesCategoryScope(t.categoryId, t.gender, initCat, sportObj)
+      );
+      const pool = initialScoped.length > 0 ? initialScoped : teams;
+
       if (initialTeamFilter && initialTeamFilter !== 'ALL') {
-        const found = teams.find(
+        const found = pool.find(
+          (t) => t.id === initialTeamFilter || t.name.toLowerCase() === initialTeamFilter.toLowerCase()
+        ) || teams.find(
           (t) => t.id === initialTeamFilter || t.name.toLowerCase() === initialTeamFilter.toLowerCase()
         );
-        setTargetTeamId(found ? found.id : teams[0]?.id || '');
-      } else if (teams.length > 0) {
-        setTargetTeamId(teams[0].id);
+        setTargetTeamId(found ? found.id : pool[0]?.id || '');
+      } else if (pool.length > 0) {
+        setTargetTeamId(pool[0].id);
       }
     } else {
       setFile(null);
@@ -119,14 +186,17 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
       setPastedText('');
       setActiveInputTab('file');
     }
-  }, [isOpen, initialTeamFilter, teams]);
+  }, [isOpen, initialTeamFilter, teams, tournaments, config?.activeTournamentId, config?.activeSportId, config?.activeCategoryId, orderedSports]);
 
-  const currentTargetTeam = teams.find((t) => t.id === targetTeamId) || teams[0];
+  const currentTargetTeam =
+    scopedTeams.find((t) => t.id === targetTeamId) ||
+    teams.find((t) => t.id === targetTeamId) ||
+    scopedTeams[0];
 
   // Distinct list of teams available (including any newly detected teams from Excel)
   const combinedTeamsList = useMemo(() => {
     const map = new Map<string, { id: string; name: string; group: string }>();
-    teams.forEach((t) => map.set(t.id, { id: t.id, name: t.name, group: t.group }));
+    scopedTeams.forEach((t) => map.set(t.id, { id: t.id, name: t.name, group: t.group }));
 
     previewAthletes.forEach((a) => {
       if (a.teamId && !map.has(a.teamId)) {
@@ -135,7 +205,7 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
     });
 
     return Array.from(map.values());
-  }, [teams, previewAthletes]);
+  }, [scopedTeams, previewAthletes]);
 
   const processFile = async (f: File, sheetName = 'ALL') => {
     if (!isLoggedIn) {
@@ -154,7 +224,7 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
 
       // 2. Parse athletes
       const targetSheet = sheetName === 'ALL' ? undefined : sheetName;
-      const res = await parseAthletesFromExcel(f, teams, targetTeamId || undefined, targetSheet);
+      const res = await parseAthletesFromExcel(f, scopedTeams, targetTeamId || undefined, targetSheet);
 
       if (res.length === 0) {
         setErrorMessage(
@@ -226,7 +296,7 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
     setErrorMessage(null);
 
     try {
-      const res = parseAthletesFromClipboardText(pastedText, teams, targetTeamId || undefined);
+      const res = parseAthletesFromClipboardText(pastedText, scopedTeams, targetTeamId || undefined);
       if (res.length === 0) {
         setErrorMessage(
           'Không tìm thấy dòng dữ liệu vận động viên nào hợp lệ. Vui lòng sao chép các hàng từ Excel có chứa tên học sinh/cầu thủ.'
@@ -349,17 +419,39 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
           ? await encryptText(item.phone)
           : 'e2ee:aXRtc3BvcnRfZW5j';
 
-        const foundTeam = teams.find((t) => t.id === item.teamId || t.name.toLowerCase() === item.teamName.toLowerCase());
+        const foundTeam =
+          scopedTeams.find(
+            (t) => t.id === item.teamId || t.name.toLowerCase() === item.teamName.toLowerCase()
+          ) ||
+          teams.find(
+            (t) => t.id === item.teamId || t.name.toLowerCase() === item.teamName.toLowerCase()
+          );
+
+        const resolvedSportId =
+          importSportId && importSportId !== 'ALL' ? importSportId : foundTeam?.sportId;
+        const resolvedCatId =
+          importCategoryId && importCategoryId !== 'ALL'
+            ? importCategoryId
+            : foundTeam?.categoryId;
+        const catObj = orderedSports
+          .find((s) => s.id === resolvedSportId)
+          ?.categories?.find((c) => c.id === resolvedCatId || c.name === resolvedCatId);
+
+        const resolvedTourId = importTournamentId || foundTeam?.tournamentId || DEFAULT_TOURNAMENT_ID;
+        const tourObj = tournaments.find((t) => t.id === resolvedTourId);
 
         finalAthletes.push({
           id: `A_${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${finalAthletes.length + 1}`,
+          tournamentId: resolvedTourId,
+          tournamentName: tourObj?.name || foundTeam?.tournamentName || config?.tournamentName,
           name: item.name,
           jerseyNumber: item.jerseyNumber,
           teamId: item.teamId,
           teamName: item.teamName,
           group: item.group,
-          sportId: foundTeam?.sportId,
-          categoryId: foundTeam?.categoryId,
+          sportId: resolvedSportId,
+          categoryId: resolvedCatId,
+          categoryName: catObj?.name || foundTeam?.categoryName,
           position: item.position,
           dateOfBirth: item.dateOfBirth,
           nationalIdEncrypted: encId,
@@ -529,6 +621,67 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
               <span>Tải Mẫu VĐV (.xlsx)</span>
             </button>
           </div>
+
+          {/* Tournament, Sport & Category Scope Selector */}
+          {(tournaments.length > 0 || orderedSports.length > 0) && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+              {tournaments.length > 0 && (
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Giải Đấu
+                  </label>
+                  <select
+                    value={importTournamentId}
+                    onChange={(e) => setImportTournamentId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none"
+                  >
+                    {tournaments.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.year})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                  Nhập VĐV Cho Môn Thi Đấu
+                </label>
+                <select
+                  value={importSportId}
+                  onChange={(e) => {
+                    const nextSp = e.target.value;
+                    setImportSportId(nextSp);
+                    setImportCategoryId('ALL');
+                  }}
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none"
+                >
+                  {orderedSports.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                  Nội Dung Thi Đấu
+                </label>
+                <select
+                  value={importCategoryId}
+                  onChange={(e) => setImportCategoryId(e.target.value)}
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none"
+                >
+                  <option value="ALL">Theo đội / Tất cả nội dung</option>
+                  {(activeImportSport?.categories || []).map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
 
           {/* Chế độ làm sạch dữ liệu cũ để nhập mới */}
           <div className="p-4 bg-amber-50/80 dark:bg-amber-950/40 rounded-2xl border border-amber-200/90 dark:border-amber-800/80 space-y-2.5">

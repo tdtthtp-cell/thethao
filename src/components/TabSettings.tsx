@@ -24,17 +24,20 @@ import {
   RankingCriterionRule,
   SetPointRules,
   Sport,
+  Tournament,
   TournamentConfig,
   UserAccount,
   UserProfile,
   UserRole,
 } from '../types';
 import {
+  canManageTournament,
   DEFAULT_RANKING_CRITERIA,
   DEFAULT_SET_POINT_RULES,
   DEFAULT_VENUES,
   getEffectiveSetPointRules,
   isSuperAdminUser,
+  sortSportsByOrder,
 } from '../services/initialData';
 import {
   RANKING_RULE_OPTIONS,
@@ -44,10 +47,13 @@ import {
 
 interface TabSettingsProps {
   config: TournamentConfig;
+  tournaments?: Tournament[];
   sports: Sport[];
   users: UserAccount[];
   currentUser: UserProfile;
   onUpdateConfig: (newConfig: TournamentConfig) => void;
+  onSelectTournament?: (tournamentId: string) => void;
+  onOpenTournamentManager?: () => void;
   onOpenAddSport: () => void;
   onOpenEditSport: (sport: Sport) => void;
   onDeleteSport: (sportId: string) => void;
@@ -58,10 +64,13 @@ interface TabSettingsProps {
 
 export const TabSettings: React.FC<TabSettingsProps> = ({
   config,
+  tournaments = [],
   sports,
   users,
   currentUser,
   onUpdateConfig,
+  onSelectTournament,
+  onOpenTournamentManager,
   onOpenAddSport,
   onOpenEditSport,
   onDeleteSport,
@@ -76,6 +85,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
   const [newAccPass, setNewAccPass] = useState('');
   const [newAccAssignedSports, setNewAccAssignedSports] = useState<string[]>(['volleyball']);
   const [newAccAssignedCategories, setNewAccAssignedCategories] = useState<string[]>(['Nam', 'Nữ']);
+  const [newAccAssignedTournaments, setNewAccAssignedTournaments] = useState<string[]>([]);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [resetPassInput, setResetPassInput] = useState('');
   const [userSearchQuery, setUserSearchQuery] = useState('');
@@ -167,6 +177,8 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           : 'Khách Xem',
       assignedSports: newAccRole === 'referee' || newAccRole === 'secretary' ? newAccAssignedSports : undefined,
       assignedCategories: newAccRole === 'referee' || newAccRole === 'secretary' ? newAccAssignedCategories : undefined,
+      assignedTournaments:
+        newAccAssignedTournaments.length > 0 ? newAccAssignedTournaments : undefined,
       createdAt: new Date().toISOString().slice(0, 10),
       canSyncFirestore: isSuperAdmin ? newAccCanSyncFirestore : false,
     };
@@ -174,6 +186,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
     setNewAccUser('');
     setNewAccName('');
     setNewAccPass('');
+    setNewAccAssignedTournaments([]);
     setNewAccCanSyncFirestore(false);
     setStatusNotice({
       type: 'success',
@@ -191,10 +204,93 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
             Cấu Hình Giải Đấu & Quản Trị Hệ Thống
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Quản lý môn thi đấu (thêm/sửa/xóa), phân quyền người dùng, tiêu chí xếp hạng và đồng bộ thời gian thực
+            Quản lý nhiều giải đấu, môn thi đấu, phân quyền Super Admin / Admin, tiêu chí xếp hạng và đồng bộ thời gian thực
           </p>
         </div>
       </div>
+
+      {/* MULTI-TOURNAMENT MANAGEMENT OVERVIEW */}
+      {tournaments.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 gap-2">
+            <div>
+              <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                <Trophy className="w-4 h-4 text-amber-500" />
+                Quản Lý Nhiều Giải Đấu & Phân Quyền Admin Giải ({tournaments.length})
+              </h3>
+              <p className="text-xs text-slate-400">
+                Super Admin quản lý toàn bộ giải đấu; Admin phụ trách các giải được phân công
+              </p>
+            </div>
+
+            {isAdmin && onOpenTournamentManager && (
+              <button
+                type="button"
+                onClick={onOpenTournamentManager}
+                className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Quản Lý / Tạo Giải Đấu</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {tournaments.map((t) => {
+              const isActive = config.activeTournamentId === t.id;
+              const manageable = canManageTournament(currentUser, t, users);
+              return (
+                <div
+                  key={t.id}
+                  className={`p-4 rounded-2xl border transition flex flex-col justify-between gap-2.5 ${
+                    isActive
+                      ? 'border-sky-500 bg-sky-50/60 dark:bg-sky-950/40'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/40'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-bold text-sm text-slate-900 dark:text-white line-clamp-1">
+                        {t.name}
+                      </div>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
+                        {t.year}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
+                      Admin: {t.adminUsernames?.join(', ') || 'tdtt.htp@gmail.com, admin'}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 dark:border-slate-800 text-xs">
+                    {onSelectTournament && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectTournament(t.id)}
+                        className={`font-bold cursor-pointer ${
+                          isActive
+                            ? 'text-sky-700 dark:text-sky-300'
+                            : 'text-sky-600 dark:text-sky-400 hover:underline'
+                        }`}
+                      >
+                        {isActive ? '✓ Đang làm việc' : 'Chuyển sang giải này'}
+                      </button>
+                    )}
+                    {isAdmin && manageable && onOpenTournamentManager && (
+                      <button
+                        type="button"
+                        onClick={onOpenTournamentManager}
+                        className="text-slate-500 hover:text-sky-600 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Chỉnh sửa
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* DYNAMIC SPORTS DISCIPLINE MANAGEMENT */}
       <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-4">
@@ -202,17 +298,18 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           <div>
             <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
               <Trophy className="w-4 h-4 text-sky-600" />
-              Danh Sách Môn Thi Đấu (Thêm, Sửa, Xóa)
+              Sắp Xếp & Quản Lý Môn Thi Đấu
             </h3>
             <p className="text-xs text-slate-400">
-              Ban tổ chức có thể tùy biến các môn thể thao trong giải, số hiệp/set và luật điểm
+              Sắp xếp thứ tự hiển thị trên thanh điều hướng, thêm/sửa môn thi đấu, số ván và nội dung
             </p>
           </div>
 
           {isAdmin && (
             <button
+              type="button"
               onClick={onOpenAddSport}
-              className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs"
+              className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Thêm Môn Thi Đấu Mới</span>
@@ -220,68 +317,131 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {sports.map((sp) => {
-            const isActive = config.activeSportId === sp.id;
-            return (
-              <div
-                key={sp.id}
-                className={`p-4 rounded-2xl border transition space-y-3 ${
-                  isActive
-                    ? 'border-sky-500 bg-sky-50/60 dark:bg-sky-950/40 ring-2 ring-sky-500/20'
-                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-extrabold text-sm text-slate-900 dark:text-white">
-                    {sp.name}
-                  </span>
-                  {isActive && (
-                    <span className="px-2 py-0.5 rounded-full bg-sky-500 text-slate-950 text-[10px] font-black">
-                      Đang chọn
-                    </span>
-                  )}
-                </div>
+        {(() => {
+          const orderedSports = sortSportsByOrder(sports, config.sportOrder);
+          const handleMoveSport = (index: number, dir: -1 | 1) => {
+            const targetIdx = index + dir;
+            if (targetIdx < 0 || targetIdx >= orderedSports.length) return;
+            const ids = orderedSports.map((s) => s.id);
+            const tmp = ids[index];
+            ids[index] = ids[targetIdx];
+            ids[targetIdx] = tmp;
+            onUpdateConfig({ ...config, sportOrder: ids });
+          };
 
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
-                  <div>• Số set: <strong className="text-slate-800 dark:text-slate-200">{sp.maxSets} set</strong></div>
-                  <div>• Cách tính: <strong className="text-slate-800 dark:text-slate-200">{sp.pointScheme === 'standard' ? 'Quy chuẩn' : 'Điểm cố định'}</strong></div>
-                  {sp.description && <div className="text-[10px] italic line-clamp-2">{sp.description}</div>}
-                </div>
+          return (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {orderedSports.map((sp, idx) => {
+                const isActive = config.activeSportId === sp.id;
+                const catCount = sp.categories?.length || 0;
+                const catPreview = sp.categories?.map((c) => c.name).join(' · ');
 
-                <div className="pt-2 flex items-center justify-between border-t border-slate-200/60 dark:border-slate-800 text-xs">
-                  <button
-                    onClick={() => handleChange('activeSportId', sp.id)}
-                    className="text-xs font-bold text-sky-600 dark:text-sky-400 hover:underline"
+                return (
+                  <div
+                    key={sp.id}
+                    className={`p-4 rounded-2xl border transition flex flex-col justify-between gap-3 ${
+                      isActive
+                        ? 'border-sky-500 bg-sky-50/60 dark:bg-sky-950/40'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/40'
+                    }`}
                   >
-                    {isActive ? 'Đang áp dụng' : 'Áp dụng môn này'}
-                  </button>
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+                            #{(idx + 1).toString().padStart(2, '0')}
+                          </div>
+                          <div className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                            {sp.name}
+                          </div>
+                        </div>
+                        {isAdmin && (
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleMoveSport(idx, -1)}
+                              disabled={idx === 0}
+                              className="p-1 text-slate-400 hover:text-sky-600 disabled:opacity-30 rounded cursor-pointer"
+                              title="Đưa lên trước"
+                            >
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleMoveSport(idx, 1)}
+                              disabled={idx === orderedSports.length - 1}
+                              className="p-1 text-slate-400 hover:text-sky-600 disabled:opacity-30 rounded cursor-pointer"
+                              title="Đưa xuống sau"
+                            >
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
 
-                  {isAdmin && (
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => onOpenEditSport(sp)}
-                        className="p-1.5 text-slate-500 hover:text-sky-600 rounded"
-                        title="Sửa môn thi đấu"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                      {sports.length > 1 && (
-                        <button
-                          onClick={() => onDeleteSport(sp.id)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded"
-                          title="Xóa môn thi đấu"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        <span>{sp.maxSets} {sp.id === 'xiangqi' || sp.id === 'chess' ? 'ván' : 'set'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{sp.pointScheme === 'standard' ? 'Quy chuẩn' : 'Điểm cố định'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{catCount} nội dung</span>
+                      </div>
+
+                      {catPreview && (
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-1" title={catPreview}>
+                          {catPreview}
+                        </div>
                       )}
                     </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+
+                    <div className="pt-2.5 flex items-center justify-between border-t border-slate-200/70 dark:border-slate-800 text-xs">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateConfig({
+                            ...config,
+                            activeSportId: sp.id,
+                            activeCategoryId: 'ALL',
+                          })
+                        }
+                        className={`text-xs font-bold cursor-pointer ${
+                          isActive
+                            ? 'text-sky-700 dark:text-sky-300'
+                            : 'text-sky-600 dark:text-sky-400 hover:underline'
+                        }`}
+                      >
+                        {isActive ? '✓ Đang chọn' : 'Chọn môn này'}
+                      </button>
+
+                      {isAdmin && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onOpenEditSport(sp)}
+                            className="p-1.5 text-slate-500 hover:text-sky-600 rounded cursor-pointer"
+                            title="Sửa môn thi đấu"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          {orderedSports.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteSport(sp.id)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded cursor-pointer"
+                              title="Xóa môn thi đấu"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
       </div>
 
       {/* USER MANAGEMENT & ROLE-BASED ACCESS CONTROL */}
@@ -461,6 +621,40 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                 </div>
               )}
 
+              {/* Assigned Tournaments for Admin / Referee / Secretary */}
+              {tournaments.length > 0 && newAccRole !== 'viewer' && (
+                <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <div className="text-[10px] uppercase font-bold text-slate-400">
+                    Giải đấu được phân công (để trống = tất cả):
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {tournaments.map((t) => {
+                      const checked = newAccAssignedTournaments.includes(t.id);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            if (checked) {
+                              setNewAccAssignedTournaments(newAccAssignedTournaments.filter((id) => id !== t.id));
+                            } else {
+                              setNewAccAssignedTournaments([...newAccAssignedTournaments, t.id]);
+                            }
+                          }}
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                            checked
+                              ? 'bg-amber-600 text-white border-amber-600'
+                              : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {checked ? '✓ ' : ''}{t.name} ({t.year})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1">Mật khẩu cấp *</label>
                 <input
@@ -598,9 +792,16 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                             </td>
                             <td className="p-2.5 text-[11px]">
                               {u.role === 'admin' || uIsSuper ? (
-                                <span className="text-slate-400 font-semibold">
-                                  {uIsSuper ? 'Toàn quyền hệ thống & Cloud Firestore' : 'Toàn quyền giải đấu'}
-                                </span>
+                                <div className="space-y-0.5">
+                                  <span className="text-slate-400 font-semibold">
+                                    {uIsSuper ? 'Toàn quyền hệ thống & Cloud Firestore' : 'Admin giải đấu'}
+                                  </span>
+                                  {!uIsSuper && u.assignedTournaments && u.assignedTournaments.length > 0 && (
+                                    <div className="text-[10px] text-amber-600 dark:text-amber-400 font-bold">
+                                      Giải: {tournaments.filter((t) => u.assignedTournaments?.includes(t.id)).map((t) => t.name).join(', ') || u.assignedTournaments.join(', ')}
+                                    </div>
+                                  )}
+                                </div>
                               ) : (
                                 <div className="space-y-0.5">
                                   <div className="font-semibold text-slate-700 dark:text-slate-300">
@@ -613,6 +814,11 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                                       ? u.assignedCategories.join(', ')
                                       : 'Tất cả nội dung'}
                                   </div>
+                                  {u.assignedTournaments && u.assignedTournaments.length > 0 && (
+                                    <div className="text-[10px] text-amber-600 dark:text-amber-400 font-bold">
+                                      Giải: {tournaments.filter((t) => u.assignedTournaments?.includes(t.id)).map((t) => t.name).join(', ')}
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </td>

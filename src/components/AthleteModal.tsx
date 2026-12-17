@@ -1,11 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X, Lock, ShieldCheck, UserPlus, FileSpreadsheet } from 'lucide-react';
-import { Athlete, Team, UserProfile } from '../types';
+import { Athlete, Sport, Team, Tournament, TournamentConfig, UserProfile } from '../types';
+import {
+  DEFAULT_TOURNAMENT_ID,
+  matchesSportScope,
+  matchesTournamentScope,
+  sortSportsByOrder,
+} from '../services/initialData';
 import { encryptText } from '../services/crypto';
 
 interface AthleteModalProps {
   athlete?: Athlete | null;
   teams: Team[];
+  tournaments?: Tournament[];
+  sports?: Sport[];
+  config?: TournamentConfig;
   user: UserProfile;
   isOpen: boolean;
   onClose: () => void;
@@ -16,12 +25,34 @@ interface AthleteModalProps {
 export const AthleteModal: React.FC<AthleteModalProps> = ({
   athlete,
   teams,
+  tournaments = [],
+  sports = [],
+  config,
   user,
   isOpen,
   onClose,
   onSave,
   onOpenAthleteExcelImport,
 }) => {
+  const orderedSports = useMemo(
+    () => sortSportsByOrder(sports, config?.sportOrder),
+    [sports, config?.sportOrder]
+  );
+
+  const defaultTourId =
+    athlete?.tournamentId ||
+    (config?.activeTournamentId && config.activeTournamentId !== 'ALL'
+      ? config.activeTournamentId
+      : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID);
+  const [tournamentId, setTournamentId] = useState<string>(defaultTourId);
+  const [sportId, setSportId] = useState<string>(
+    athlete?.sportId ||
+      (config?.activeSportId && config.activeSportId !== 'ALL' ? config.activeSportId : 'volleyball')
+  );
+  const [categoryId, setCategoryId] = useState<string>(
+    athlete?.categoryId ||
+      (config?.activeCategoryId && config.activeCategoryId !== 'ALL' ? config.activeCategoryId : '')
+  );
   const [name, setName] = useState(athlete?.name || '');
   const [teamId, setTeamId] = useState(athlete?.teamId || (teams[0]?.id || ''));
   const [jerseyNumber, setJerseyNumber] = useState<number>(athlete?.jerseyNumber ?? 10);
@@ -35,8 +66,34 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
   // Sync state whenever modal opens or active athlete prop changes
   useEffect(() => {
     if (isOpen) {
+      const linkedTeam = teams.find((t) => t.id === athlete?.teamId);
+      const initTourId =
+        athlete?.tournamentId ||
+        linkedTeam?.tournamentId ||
+        (config?.activeTournamentId && config.activeTournamentId !== 'ALL'
+          ? config.activeTournamentId
+          : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID);
+      const initSportId =
+        athlete?.sportId ||
+        linkedTeam?.sportId ||
+        (config?.activeSportId && config.activeSportId !== 'ALL' ? config.activeSportId : 'volleyball');
+      const initCategoryId =
+        athlete?.categoryId ||
+        linkedTeam?.categoryId ||
+        (config?.activeCategoryId && config.activeCategoryId !== 'ALL' ? config.activeCategoryId : '');
+
+      const matchingTeams = teams.filter(
+        (t) =>
+          matchesTournamentScope(t.tournamentId, initTourId) &&
+          matchesSportScope(t.sportId, initSportId)
+      );
+      const fallbackTeam = matchingTeams[0] || teams[0];
+
+      setTournamentId(initTourId);
+      setSportId(initSportId);
+      setCategoryId(initCategoryId);
       setName(athlete?.name || '');
-      setTeamId(athlete?.teamId || (teams[0]?.id || ''));
+      setTeamId(athlete?.teamId || fallbackTeam?.id || '');
       setJerseyNumber(athlete?.jerseyNumber ?? 10);
       setPosition(athlete?.position || 'Tiền đạo / Chủ công');
       setDateOfBirth(athlete?.dateOfBirth || '2010-01-01');
@@ -45,7 +102,19 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
       setStatus(athlete?.status || (user.role === 'admin' ? 'approved' : 'pending'));
       setIsSubmitting(false);
     }
-  }, [isOpen, athlete, teams, user.role]);
+  }, [isOpen, athlete, teams, tournaments, user.role, config?.activeTournamentId, config?.activeSportId, config?.activeCategoryId]);
+
+  const selectedSportObj = useMemo(
+    () => orderedSports.find((s) => s.id === sportId) || null,
+    [orderedSports, sportId]
+  );
+
+  const selectableTeams = useMemo(() => {
+    const filtered = teams.filter(
+      (t) => matchesSportScope(t.sportId, sportId) || (athlete?.teamId && t.id === athlete.teamId)
+    );
+    return filtered.length > 0 ? filtered : teams;
+  }, [teams, sportId, athlete?.teamId]);
 
   if (!isOpen) return null;
 
@@ -56,20 +125,43 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
     if (!name.trim()) return alert('Vui lòng nhập họ và tên vận động viên!');
 
     setIsSubmitting(true);
-    const selectedTeam = teams.find((t) => t.id === teamId) || teams[0];
+    const selectedTeam =
+      selectableTeams.find((t) => t.id === teamId) ||
+      teams.find((t) => t.id === teamId) ||
+      selectableTeams[0];
+
+    const effectiveSportId =
+      sportId ||
+      selectedTeam?.sportId ||
+      (config?.activeSportId && config.activeSportId !== 'ALL' ? config.activeSportId : undefined);
+    const effectiveCategoryId =
+      categoryId ||
+      selectedTeam?.categoryId ||
+      (config?.activeCategoryId && config.activeCategoryId !== 'ALL' ? config.activeCategoryId : undefined);
+    const catObj = orderedSports
+      .find((s) => s.id === effectiveSportId)
+      ?.categories?.find((c) => c.id === effectiveCategoryId || c.name === effectiveCategoryId);
 
     // Encrypt sensitive fields with E2EE
     const encNationalId = nationalId ? await encryptText(nationalId) : (athlete?.nationalIdEncrypted || 'e2ee:aXRtc3BvcnRfZW5j');
     const encPhone = phone ? await encryptText(phone) : (athlete?.phoneEncrypted || 'e2ee:aXRtc3BvcnRfZW5j');
 
+    const selectableCheck = selectedTeam;
+    const effectiveTournamentId =
+      tournamentId || selectableCheck?.tournamentId || DEFAULT_TOURNAMENT_ID;
+    const tourObj = tournaments.find((t) => t.id === effectiveTournamentId);
+
     const athleteData: Athlete = {
       id: isEditing ? athlete!.id : ('A_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)),
+      tournamentId: effectiveTournamentId,
+      tournamentName: tourObj?.name || selectableCheck?.tournamentName || config?.tournamentName,
       name: name.trim(),
       teamId: selectedTeam ? selectedTeam.id : 'T_DEFAULT',
       teamName: selectedTeam ? selectedTeam.name : 'Đội Tự Do',
       group: selectedTeam ? selectedTeam.group : 'Khối 10',
-      sportId: selectedTeam?.sportId,
-      categoryId: selectedTeam?.categoryId,
+      sportId: effectiveSportId,
+      categoryId: effectiveCategoryId || undefined,
+      categoryName: catObj?.name || selectedTeam?.categoryName || athlete?.categoryName,
       jerseyNumber: Number(jerseyNumber) || 1,
       position: position.trim() || 'Vận động viên',
       dateOfBirth: dateOfBirth || '2010-01-01',
@@ -139,6 +231,66 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {tournaments.length > 0 && (
+            <div>
+              <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Giải Đấu</label>
+              <select
+                value={tournamentId}
+                onChange={(e) => setTournamentId(e.target.value)}
+                className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-sky-500 outline-none font-semibold"
+              >
+                {tournaments.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.year})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {orderedSports.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Môn Thi Đấu</label>
+                <select
+                  value={sportId}
+                  onChange={(e) => {
+                    const nextSportId = e.target.value;
+                    setSportId(nextSportId);
+                    setCategoryId('');
+                    const nextTeams = teams.filter((t) => matchesSportScope(t.sportId, nextSportId));
+                    if (nextTeams.length > 0 && !nextTeams.some((t) => t.id === teamId)) {
+                      setTeamId(nextTeams[0].id);
+                    }
+                  }}
+                  className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-sky-500 outline-none"
+                >
+                  {orderedSports.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Nội Dung Thi Đấu</label>
+                <select
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-sky-500 outline-none"
+                >
+                  <option value="">Mặc định / Theo đội</option>
+                  {(selectedSportObj?.categories || []).map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Họ và Tên VĐV *</label>
             <input
@@ -156,10 +308,16 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
               <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Đội / Lớp Thi Đấu</label>
               <select
                 value={teamId}
-                onChange={(e) => setTeamId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setTeamId(nextId);
+                  const chosen = teams.find((t) => t.id === nextId);
+                  if (chosen?.sportId) setSportId(chosen.sportId);
+                  if (chosen?.categoryId) setCategoryId(chosen.categoryId);
+                }}
                 className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-sky-500 outline-none"
               >
-                {teams.map((t) => (
+                {selectableTeams.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name} ({t.group})
                   </option>

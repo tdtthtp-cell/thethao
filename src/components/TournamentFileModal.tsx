@@ -22,18 +22,20 @@ import {
   Match,
   Sport,
   Team,
+  Tournament,
   TournamentConfig,
   UserAccount,
   UserProfile,
 } from '../types';
 import { exportTournamentBackupJSON } from '../services/export';
-import { canUserSyncFirestore, isSuperAdminUser } from '../services/initialData';
+import { canUserSyncFirestore, DEFAULT_TOURNAMENT_ID, isSuperAdminUser } from '../services/initialData';
 
 interface TournamentFileModalProps {
   isOpen: boolean;
   initialMode?: 'save' | 'open';
   onClose: () => void;
   config: TournamentConfig;
+  tournaments?: Tournament[];
   sports: Sport[];
   teams: Team[];
   athletes: Athlete[];
@@ -44,6 +46,7 @@ interface TournamentFileModalProps {
   onLoadTournamentData: (
     data: {
       config?: TournamentConfig;
+      tournaments?: Tournament[];
       sports?: Sport[];
       teams?: Team[];
       athletes?: Athlete[];
@@ -62,6 +65,7 @@ export const TournamentFileModal: React.FC<TournamentFileModalProps> = ({
   initialMode = 'save',
   onClose,
   config,
+  tournaments = [],
   sports,
   teams,
   athletes,
@@ -83,6 +87,7 @@ export const TournamentFileModal: React.FC<TournamentFileModalProps> = ({
     fileName: string;
     data: {
       config?: TournamentConfig;
+      tournaments?: Tournament[];
       sports?: Sport[];
       teams?: Team[];
       athletes?: Athlete[];
@@ -130,18 +135,25 @@ export const TournamentFileModal: React.FC<TournamentFileModalProps> = ({
   const handleSaveTournamentJson = (e: React.FormEvent) => {
     e.preventDefault();
     const finalFileName = (customFileName || config.tournamentName || 'Giai_Dau').trim();
+    const activeTourId =
+      config.activeTournamentId && config.activeTournamentId !== 'ALL'
+        ? config.activeTournamentId
+        : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID;
     const savedConfig: TournamentConfig = {
       ...config,
+      activeTournamentId: activeTourId,
       tournamentName: (tournamentTitleOverride || config.tournamentName).trim(),
     };
 
     const payload = {
       format: 'HTP_TOURNAMENT_JSON_V1',
+      tournamentId: activeTourId,
       tournamentName: savedConfig.tournamentName,
       savedBy: currentUser.displayName || currentUser.username || 'Khách',
       timestamp: new Date().toISOString(),
       scope: saveScope,
       config: savedConfig,
+      tournaments,
       sports,
       teams: scopedTeams,
       athletes: scopedAthletes,

@@ -6,6 +6,7 @@ import {
   SetPointRules,
   Sport,
   Team,
+  Tournament,
   TournamentConfig,
   VenueConfig,
   NotificationItem,
@@ -365,6 +366,92 @@ export function mergeDefaultSports(existingSports?: Sport[] | null): Sport[] {
   return missingDefaults.length > 0 ? [...existingSports, ...missingDefaults] : existingSports;
 }
 
+export function sortSportsByOrder(sports: Sport[], sportOrder?: string[]): Sport[] {
+  if (!Array.isArray(sportOrder) || sportOrder.length === 0) return sports;
+  const orderMap = new Map<string, number>();
+  sportOrder.forEach((id, idx) => orderMap.set(id, idx));
+  return [...sports].sort((a, b) => {
+    const idxA = orderMap.has(a.id) ? orderMap.get(a.id)! : Number.MAX_SAFE_INTEGER;
+    const idxB = orderMap.has(b.id) ? orderMap.get(b.id)! : Number.MAX_SAFE_INTEGER;
+    if (idxA !== idxB) return idxA - idxB;
+    return 0;
+  });
+}
+
+export function matchesSportScope(
+  itemSportId: string | undefined,
+  activeSportId: string,
+  includeUnassigned = false
+): boolean {
+  if (!activeSportId || activeSportId === 'ALL') return true;
+  if (itemSportId && itemSportId.trim() !== '') {
+    return itemSportId === activeSportId;
+  }
+  if (includeUnassigned) return true;
+  return activeSportId === 'volleyball';
+}
+
+export function matchesCategoryScope(
+  itemCategoryId: string | undefined,
+  itemGender: string | undefined,
+  activeCategoryId: string | undefined,
+  activeSport?: Sport | null
+): boolean {
+  if (!activeCategoryId || activeCategoryId === 'ALL') return true;
+  const catObj = activeSport?.categories?.find(
+    (c) =>
+      c.id === activeCategoryId ||
+      c.name.toLowerCase() === activeCategoryId.toLowerCase()
+  );
+
+  if (itemCategoryId && itemCategoryId.trim() !== '') {
+    if (itemCategoryId === activeCategoryId) return true;
+    if (catObj) {
+      if (itemCategoryId === catObj.id) return true;
+      if (itemCategoryId.toLowerCase() === catObj.name.toLowerCase()) return true;
+    }
+    return false;
+  }
+
+  // Fallback when item has no explicit categoryId: filter by gender if category defines one
+  if (catObj?.gender && itemGender && itemGender.trim() !== '') {
+    return itemGender === catObj.gender;
+  }
+
+  return true;
+}
+
+export function getEffectiveAthleteScope(
+  athlete: Athlete,
+  teams: Team[]
+): { tournamentId?: string; sportId?: string; categoryId?: string; gender?: string } {
+  const linkedTeam = teams.find(
+    (t) =>
+      t.id === athlete.teamId ||
+      (athlete.teamName && t.name.toLowerCase() === athlete.teamName.toLowerCase())
+  );
+  return {
+    tournamentId: athlete.tournamentId || linkedTeam?.tournamentId,
+    sportId: athlete.sportId || linkedTeam?.sportId,
+    categoryId: athlete.categoryId || linkedTeam?.categoryId,
+    gender: linkedTeam?.gender,
+  };
+}
+
+export const DEFAULT_TOURNAMENT_ID = 'TOUR_DEFAULT';
+
+export function matchesTournamentScope(
+  itemTournamentId: string | undefined,
+  activeTournamentId: string | undefined,
+  defaultId = DEFAULT_TOURNAMENT_ID
+): boolean {
+  if (!activeTournamentId || activeTournamentId === 'ALL') return true;
+  if (itemTournamentId && itemTournamentId.trim() !== '') {
+    return itemTournamentId === activeTournamentId;
+  }
+  return activeTournamentId === defaultId;
+}
+
 export const SUPER_ADMIN_EMAIL = 'tdtt.htp@gmail.com';
 
 export function isSuperAdminUser(
@@ -375,6 +462,36 @@ export function isSuperAdminUser(
   const email = (user.email || '').trim().toLowerCase();
   const username = (user.username || '').trim().toLowerCase();
   return email === SUPER_ADMIN_EMAIL || username === SUPER_ADMIN_EMAIL;
+}
+
+export function canManageTournament(
+  user?: UserProfile | null,
+  tournament?: Tournament | null,
+  usersList?: UserAccount[]
+): boolean {
+  if (!user || user.role !== 'admin') return false;
+  if (isSuperAdminUser(user)) return true;
+  if (!tournament) return true;
+
+  const uName = (user.username || '').trim().toLowerCase();
+  const uEmail = (user.email || '').trim().toLowerCase();
+
+  // Check user's assignedTournaments from usersList or profile
+  const matchedAccount = usersList?.find(
+    (u) =>
+      (u.username && uName && u.username.toLowerCase() === uName) ||
+      (u.email && uEmail && u.email.toLowerCase() === uEmail)
+  );
+  const userAssigned = matchedAccount?.assignedTournaments ?? user.assignedTournaments;
+
+  const tourAdmins = (tournament.adminUsernames || []).map((a) => a.trim().toLowerCase()).filter(Boolean);
+  if (tourAdmins.length > 0) {
+    return tourAdmins.includes(uName) || (uEmail !== '' && tourAdmins.includes(uEmail));
+  }
+  if (userAssigned && userAssigned.length > 0) {
+    return userAssigned.includes(tournament.id);
+  }
+  return true;
 }
 
 export function canUserSyncFirestore(
@@ -430,6 +547,7 @@ export const DEFAULT_CONFIG: TournamentConfig = {
   organizer: 'admin',
   referee: 'Thầy Bồ Công Lâm (Trọng tài chính)',
   secretary: 'Cô Trần Thị Thu Hồng (Thư ký bàn)',
+  activeTournamentId: DEFAULT_TOURNAMENT_ID,
   activeSportId: 'volleyball',
   activeCategoryId: 'ALL',
   customGroups: ['Khối 10', 'Khối 11', 'Khối 12'],
@@ -440,6 +558,25 @@ export const DEFAULT_CONFIG: TournamentConfig = {
   e2eeEnabled: true,
   e2eePassphraseHash: `default_hash_sport${CURRENT_YEAR}`,
 };
+
+export const DEFAULT_TOURNAMENTS: Tournament[] = [
+  {
+    id: DEFAULT_TOURNAMENT_ID,
+    name: DEFAULT_CONFIG.tournamentName,
+    year: CURRENT_YEAR,
+    schoolName: DEFAULT_CONFIG.schoolName,
+    deptName: DEFAULT_CONFIG.deptName,
+    organizer: DEFAULT_CONFIG.organizer,
+    referee: DEFAULT_CONFIG.referee,
+    secretary: DEFAULT_CONFIG.secretary,
+    customGroups: DEFAULT_CONFIG.customGroups,
+    activeSportId: DEFAULT_CONFIG.activeSportId,
+    adminUsernames: ['tdtt.htp@gmail.com', 'admin'],
+    status: 'ongoing',
+    createdBy: 'tdtt.htp@gmail.com',
+    createdAt: `${CURRENT_YEAR}-10-01`,
+  },
+];
 
 export const INITIAL_USER_ACCOUNTS: UserAccount[] = [
   {
@@ -523,10 +660,40 @@ const LEGACY_MOCK_ATHLETE_IDS = new Set(['A_101', 'A_102', 'A_103', 'A_104', 'A_
 const LEGACY_MOCK_MATCH_IDS = new Set(['M_101', 'M_102', 'M_103', 'M_104']);
 const LEGACY_MOCK_USER_IDS = new Set(['U_REF_1', 'U_SEC_1', 'U_CAPT_1']);
 
+export function ensureTournamentsList(
+  rawTournaments: Tournament[] | undefined | null,
+  config: TournamentConfig
+): Tournament[] {
+  if (Array.isArray(rawTournaments) && rawTournaments.length > 0) {
+    return rawTournaments;
+  }
+  const id =
+    config.activeTournamentId && config.activeTournamentId !== 'ALL'
+      ? config.activeTournamentId
+      : DEFAULT_TOURNAMENT_ID;
+  return [
+    {
+      id,
+      name: config.tournamentName || DEFAULT_CONFIG.tournamentName,
+      year: config.year || CURRENT_YEAR,
+      schoolName: config.schoolName,
+      deptName: config.deptName,
+      organizer: config.organizer,
+      referee: config.referee,
+      secretary: config.secretary,
+      customGroups: config.customGroups,
+      activeSportId: config.activeSportId,
+      adminUsernames: ['tdtt.htp@gmail.com', 'admin'],
+      status: 'ongoing',
+    },
+  ];
+}
+
 export function loadTournamentState() {
   if (typeof window === 'undefined') {
     return {
       config: DEFAULT_CONFIG,
+      tournaments: DEFAULT_TOURNAMENTS,
       sports: INITIAL_SPORTS,
       teams: INITIAL_TEAMS,
       athletes: INITIAL_ATHLETES,
@@ -582,14 +749,22 @@ export function loadTournamentState() {
             : [INITIAL_USER_ACCOUNTS[0], ...cleanUsers]
           : INITIAL_USER_ACCOUNTS;
 
+      const mergedConfig: TournamentConfig = {
+        ...DEFAULT_CONFIG,
+        ...(parsed.config || {}),
+        rankingCriteria: Array.isArray(parsed.config?.rankingCriteria)
+          ? parsed.config.rankingCriteria
+          : DEFAULT_RANKING_CRITERIA,
+      };
+
+      const tournaments = ensureTournamentsList(parsed.tournaments, mergedConfig);
+      if (!mergedConfig.activeTournamentId) {
+        mergedConfig.activeTournamentId = tournaments[0]?.id || DEFAULT_TOURNAMENT_ID;
+      }
+
       return {
-        config: {
-          ...DEFAULT_CONFIG,
-          ...(parsed.config || {}),
-          rankingCriteria: Array.isArray(parsed.config?.rankingCriteria)
-            ? parsed.config.rankingCriteria
-            : DEFAULT_RANKING_CRITERIA,
-        },
+        config: mergedConfig,
+        tournaments,
         sports: mergeDefaultSports(parsed.sports),
         teams: cleanTeams,
         athletes: cleanAthletes,
@@ -605,6 +780,7 @@ export function loadTournamentState() {
 
   return {
     config: DEFAULT_CONFIG,
+    tournaments: DEFAULT_TOURNAMENTS,
     sports: INITIAL_SPORTS,
     teams: INITIAL_TEAMS,
     athletes: INITIAL_ATHLETES,
@@ -617,6 +793,7 @@ export function loadTournamentState() {
 
 export function saveTournamentState(state: {
   config: TournamentConfig;
+  tournaments?: Tournament[];
   sports: Sport[];
   teams: Team[];
   athletes: Athlete[];

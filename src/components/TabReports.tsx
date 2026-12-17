@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   FileSpreadsheet,
   FileDown,
@@ -11,7 +11,13 @@ import {
   CheckCircle2,
   AlertTriangle,
 } from 'lucide-react';
-import { Athlete, Match, StandingItem, Team, TournamentConfig } from '../types';
+import { Athlete, Match, Sport, StandingItem, Team, Tournament, TournamentConfig } from '../types';
+import {
+  getEffectiveAthleteScope,
+  matchesCategoryScope,
+  matchesSportScope,
+  matchesTournamentScope,
+} from '../services/initialData';
 import {
   exportTournamentToExcel,
   exportMatchMinutesToWord,
@@ -24,6 +30,8 @@ import {
 
 interface TabReportsProps {
   config: TournamentConfig;
+  tournaments?: Tournament[];
+  sports?: Sport[];
   teams: Team[];
   athletes: Athlete[];
   matches: Match[];
@@ -34,6 +42,8 @@ interface TabReportsProps {
 
 export const TabReports: React.FC<TabReportsProps> = ({
   config,
+  tournaments = [],
+  sports = [],
   teams,
   athletes,
   matches,
@@ -47,11 +57,55 @@ export const TabReports: React.FC<TabReportsProps> = ({
     () => config.tournamentName || 'Hoi_Thao_20_11'
   );
   const [notice, setNotice] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
-  const [selectedMatchForWord, setSelectedMatchForWord] = useState<string>(matches[0]?.id || '');
+
+  const currentSport = useMemo(
+    () =>
+      config.activeSportId === 'ALL'
+        ? undefined
+        : sports.find((s) => s.id === config.activeSportId) || sports[0],
+    [sports, config.activeSportId]
+  );
+
+  const scopedTeams = useMemo(
+    () =>
+      teams.filter(
+        (t) =>
+          matchesTournamentScope(t.tournamentId, config.activeTournamentId) &&
+          matchesSportScope(t.sportId, config.activeSportId) &&
+          matchesCategoryScope(t.categoryId, t.gender, config.activeCategoryId, currentSport)
+      ),
+    [teams, config.activeTournamentId, config.activeSportId, config.activeCategoryId, currentSport]
+  );
+
+  const scopedAthletes = useMemo(
+    () =>
+      athletes.filter((a) => {
+        const sc = getEffectiveAthleteScope(a, teams);
+        return (
+          matchesTournamentScope(sc.tournamentId, config.activeTournamentId) &&
+          matchesSportScope(sc.sportId, config.activeSportId) &&
+          matchesCategoryScope(sc.categoryId, sc.gender, config.activeCategoryId, currentSport)
+        );
+      }),
+    [athletes, teams, config.activeTournamentId, config.activeSportId, config.activeCategoryId, currentSport]
+  );
+
+  const scopedMatches = useMemo(
+    () =>
+      matches.filter(
+        (m) =>
+          matchesTournamentScope(m.tournamentId, config.activeTournamentId) &&
+          matchesSportScope(m.sportId, config.activeSportId) &&
+          matchesCategoryScope(m.categoryId, undefined, config.activeCategoryId, currentSport)
+      ),
+    [matches, config.activeTournamentId, config.activeSportId, config.activeCategoryId, currentSport]
+  );
+
+  const [selectedMatchForWord, setSelectedMatchForWord] = useState<string>(scopedMatches[0]?.id || '');
 
   const handleExportExcel = () => {
     try {
-      exportTournamentToExcel(config, teams, athletes, matches, standingsByGroup);
+      exportTournamentToExcel(config, scopedTeams, scopedAthletes, scopedMatches, standingsByGroup);
       setNotice({ text: 'Đã xuất file Excel (.xlsx) thành công!', type: 'success' });
     } catch (e) {
       console.error(e);
@@ -60,7 +114,7 @@ export const TabReports: React.FC<TabReportsProps> = ({
   };
 
   const handleExportWordMinutes = () => {
-    const targetMatch = matches.find((m) => m.id === selectedMatchForWord) || matches[0];
+    const targetMatch = scopedMatches.find((m) => m.id === selectedMatchForWord) || scopedMatches[0];
     if (!targetMatch) {
       setNotice({ text: 'Chưa có trận đấu nào để xuất biên bản.', type: 'error' });
       return;
@@ -86,7 +140,7 @@ export const TabReports: React.FC<TabReportsProps> = ({
 
   const handleExportWordSchedule = () => {
     try {
-      exportScheduleToWord(config, matches, 'ALL');
+      exportScheduleToWord(config, scopedMatches, 'ALL');
       setNotice({ text: 'Đã xuất Lịch Thi Đấu & Kết Quả sang Word (.doc)!', type: 'success' });
     } catch (e) {
       console.error(e);
@@ -97,9 +151,10 @@ export const TabReports: React.FC<TabReportsProps> = ({
   const handleExportJsonBackup = () => {
     const fullData = {
       config,
-      teams,
-      athletes,
-      matches,
+      tournaments,
+      teams: scopedTeams,
+      athletes: scopedAthletes,
+      matches: scopedMatches,
       timestamp: new Date().toISOString(),
     };
     const finalName = customJsonFileName.trim() || config.tournamentName || 'Giai_Dau';
@@ -143,9 +198,10 @@ export const TabReports: React.FC<TabReportsProps> = ({
     }
     const fullData = {
       config,
-      teams,
-      athletes,
-      matches,
+      tournaments,
+      teams: scopedTeams,
+      athletes: scopedAthletes,
+      matches: scopedMatches,
       timestamp: new Date().toISOString(),
     };
     try {
@@ -322,7 +378,7 @@ export const TabReports: React.FC<TabReportsProps> = ({
                 onChange={(e) => setSelectedMatchForWord(e.target.value)}
                 className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg outline-none"
               >
-                {matches.map((m) => (
+                {scopedMatches.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.code}: {m.home.name} vs {m.away.name} ({m.status})
                   </option>

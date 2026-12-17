@@ -19,7 +19,7 @@ import {
   Plus,
   RefreshCw,
 } from 'lucide-react';
-import { Match, Sport, Team, TournamentConfig, VenueConfig } from '../types';
+import { Match, Sport, Team, Tournament, TournamentConfig, VenueConfig } from '../types';
 import {
   buildMatchesFromParsed,
   downloadMatchScheduleImportTemplateExcel,
@@ -28,12 +28,18 @@ import {
   ParsedMatchItem,
   ParseMatchesResult,
 } from '../services/matchImport';
+import {
+  DEFAULT_TOURNAMENT_ID,
+  matchesSportScope,
+  matchesTournamentScope,
+} from '../services/initialData';
 import { getVenueForGroup } from '../services/venueService';
 
 interface MatchExcelImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   config: TournamentConfig;
+  tournaments?: Tournament[];
   sports: Sport[];
   existingTeams: Team[];
   existingMatchesCount?: number;
@@ -50,6 +56,7 @@ export const MatchExcelImportModal: React.FC<MatchExcelImportModalProps> = ({
   isOpen,
   onClose,
   config,
+  tournaments = [],
   sports,
   existingTeams,
   existingMatchesCount = 0,
@@ -84,17 +91,44 @@ export const MatchExcelImportModal: React.FC<MatchExcelImportModalProps> = ({
     return sports.find((s) => s.id === config.activeSportId) || sports[0];
   }, [sports, config.activeSportId]);
 
+  const effectiveSportId = useMemo(() => {
+    return config.activeSportId && config.activeSportId !== 'ALL'
+      ? config.activeSportId
+      : currentSport?.id || 'volleyball';
+  }, [config.activeSportId, currentSport]);
+
+  const targetTournamentId = useMemo(() => {
+    return config.activeTournamentId && config.activeTournamentId !== 'ALL'
+      ? config.activeTournamentId
+      : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID;
+  }, [config.activeTournamentId, tournaments]);
+
+  const targetTournamentName = useMemo(() => {
+    return (
+      tournaments.find((t) => t.id === targetTournamentId)?.name ||
+      config.tournamentName
+    );
+  }, [tournaments, targetTournamentId, config.tournamentName]);
+
   const activeCategory = useMemo(() => {
     return currentSport?.categories?.find((c) => c.id === config.activeCategoryId);
   }, [currentSport, config.activeCategoryId]);
 
+  const scopedExistingTeams = useMemo(() => {
+    return existingTeams.filter(
+      (t) =>
+        matchesTournamentScope(t.tournamentId, config.activeTournamentId) &&
+        matchesSportScope(t.sportId, config.activeSportId)
+    );
+  }, [existingTeams, config.activeTournamentId, config.activeSportId]);
+
   const existingTeamNamesSet = useMemo(() => {
     const set = new Set<string>();
-    existingTeams.forEach((t) => {
+    scopedExistingTeams.forEach((t) => {
       if (t.name) set.add(t.name.trim().toLowerCase());
     });
     return set;
-  }, [existingTeams]);
+  }, [scopedExistingTeams]);
 
   // Filtered preview matches
   const filteredPreview = useMemo(() => {
@@ -133,7 +167,9 @@ export const MatchExcelImportModal: React.FC<MatchExcelImportModalProps> = ({
 
     return Array.from(newTeamMap.values()).map((t, idx) => ({
       id: 'T_AUTO_' + Date.now() + '_' + idx,
-      sportId: config.activeSportId,
+      tournamentId: targetTournamentId,
+      tournamentName: targetTournamentName,
+      sportId: effectiveSportId,
       categoryId: config.activeCategoryId && config.activeCategoryId !== 'ALL' ? config.activeCategoryId : undefined,
       categoryName: activeCategory?.name,
       name: t.name,
@@ -142,7 +178,7 @@ export const MatchExcelImportModal: React.FC<MatchExcelImportModalProps> = ({
       coachName: 'GVCN / HLV lớp ' + t.name,
       color: '#0284c7',
     }));
-  }, [selectedMatches, autoCreateNewTeams, existingTeamNamesSet, config, activeCategory]);
+  }, [selectedMatches, autoCreateNewTeams, existingTeamNamesSet, config, activeCategory, effectiveSportId, targetTournamentId, targetTournamentName]);
 
   const availableStages = useMemo(() => {
     const set = new Set<string>();
@@ -164,10 +200,10 @@ export const MatchExcelImportModal: React.FC<MatchExcelImportModalProps> = ({
     setIsLoading(true);
     try {
       const res = await parseMatchesFromExcel(f, {
-        currentSportId: config.activeSportId,
+        currentSportId: effectiveSportId,
         activeCategoryId: config.activeCategoryId,
         activeCategoryName: activeCategory?.name,
-        existingTeams,
+        existingTeams: scopedExistingTeams,
         customGroups: config.customGroups,
         venues: config.venues,
         defaultReferee: config.referee,
@@ -193,10 +229,10 @@ export const MatchExcelImportModal: React.FC<MatchExcelImportModalProps> = ({
     setIsLoading(true);
     try {
       const res = parseMatchesFromPastedText(pastedText, {
-        currentSportId: config.activeSportId,
+        currentSportId: effectiveSportId,
         activeCategoryId: config.activeCategoryId,
         activeCategoryName: activeCategory?.name,
-        existingTeams,
+        existingTeams: scopedExistingTeams,
         customGroups: config.customGroups,
         venues: config.venues,
         defaultReferee: config.referee,
@@ -258,7 +294,15 @@ export const MatchExcelImportModal: React.FC<MatchExcelImportModalProps> = ({
     const createdMap = new Map<string, Team>();
     newTeamsToCreateList.forEach((t) => createdMap.set(t.name.trim().toLowerCase(), t));
 
-    const finalMatches = buildMatchesFromParsed(selectedMatches, createdMap, existingTeams);
+    const finalMatches = buildMatchesFromParsed(
+      selectedMatches,
+      createdMap,
+      scopedExistingTeams
+    ).map((m) => ({
+      ...m,
+      tournamentId: m.home?.tournamentId || m.tournamentId || targetTournamentId,
+      tournamentName: m.home?.tournamentName || m.tournamentName || targetTournamentName,
+    }));
 
     const modeText = importMode === 'replace' ? 'thay thế toàn bộ' : 'thêm vào lịch hiện tại';
     const notice = `Đã nhập thành công ${finalMatches.length} trận đấu (${modeText})${
@@ -332,7 +376,7 @@ export const MatchExcelImportModal: React.FC<MatchExcelImportModalProps> = ({
 
           <button
             type="button"
-            onClick={() => downloadMatchScheduleImportTemplateExcel(sports, config, existingTeams)}
+            onClick={() => downloadMatchScheduleImportTemplateExcel(sports, config, scopedExistingTeams)}
             className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700 shadow-2xs"
             title="Tải mẫu Excel chuẩn có đầy đủ cột và danh sách lớp tham chiếu"
           >

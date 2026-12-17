@@ -28,8 +28,25 @@ import {
   Minimize2,
   ChevronDown,
   ChevronRight,
+  Trophy,
 } from 'lucide-react';
-import { Athlete, Team, TeamGender, TournamentConfig, UserProfile } from '../types';
+import {
+  Athlete,
+  Sport,
+  Team,
+  TeamGender,
+  Tournament,
+  TournamentConfig,
+  UserProfile,
+} from '../types';
+import {
+  DEFAULT_TOURNAMENT_ID,
+  getEffectiveAthleteScope,
+  matchesCategoryScope,
+  matchesSportScope,
+  matchesTournamentScope,
+  sortSportsByOrder,
+} from '../services/initialData';
 import { TeamExcelImportModal } from './TeamExcelImportModal';
 import { downloadTeamImportTemplateExcel } from '../services/teamImport';
 import { exportTeamAthletesToExcel, exportAllTeamsAthletesToExcel } from '../services/export';
@@ -43,8 +60,13 @@ import {
 interface TabTeamsProps {
   teams: Team[];
   athletes: Athlete[];
+  sports?: Sport[];
+  tournaments?: Tournament[];
   config: TournamentConfig;
   user: UserProfile;
+  onSelectTournament?: (tournamentId: string) => void;
+  onSelectSport?: (sportId: string) => void;
+  onSelectCategory?: (categoryId: string) => void;
   onOpenLogin?: () => void;
   onSaveTeam: (team: Team) => void;
   onImportMultipleTeams?: (teams: Team[], newGroupsToAdd?: string[], cleanBeforeImport?: boolean) => void;
@@ -59,8 +81,13 @@ interface TabTeamsProps {
 export const TabTeams: React.FC<TabTeamsProps> = ({
   teams,
   athletes,
+  sports = [],
+  tournaments = [],
   config,
   user,
+  onSelectTournament,
+  onSelectSport,
+  onSelectCategory,
   onOpenLogin,
   onSaveTeam,
   onImportMultipleTeams,
@@ -72,9 +99,37 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
   onOpenAthleteExcelImport,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [tournamentFilter, setTournamentFilter] = useState<string>(
+    config.activeTournamentId || DEFAULT_TOURNAMENT_ID
+  );
+  const [sportFilter, setSportFilter] = useState<string>(config.activeSportId || 'volleyball');
+  const [categoryFilter, setCategoryFilter] = useState<string>(config.activeCategoryId || 'ALL');
   const [selectedVenue, setSelectedVenue] = useState<'ALL' | 'main' | 'branch'>('ALL');
   const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
   const [selectedGender, setSelectedGender] = useState<'ALL' | TeamGender>('ALL');
+
+  // Sync local tournament/sport/category filters whenever Header changes
+  React.useEffect(() => {
+    setTournamentFilter(config.activeTournamentId || DEFAULT_TOURNAMENT_ID);
+  }, [config.activeTournamentId]);
+
+  React.useEffect(() => {
+    setSportFilter(config.activeSportId || 'volleyball');
+  }, [config.activeSportId]);
+
+  React.useEffect(() => {
+    setCategoryFilter(config.activeCategoryId || 'ALL');
+  }, [config.activeCategoryId]);
+
+  const orderedSports = useMemo(
+    () => sortSportsByOrder(sports, config.sportOrder),
+    [sports, config.sportOrder]
+  );
+
+  const activeFilterSport = useMemo(
+    () => orderedSports.find((s) => s.id === sportFilter) || null,
+    [orderedSports, sportFilter]
+  );
 
   // Excel team import modal state
   const [isExcelImportModalOpen, setIsExcelImportModalOpen] = useState(false);
@@ -90,6 +145,15 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
   const [newTeamName, setNewTeamName] = useState('');
   const [newTeamGroup, setNewTeamGroup] = useState(config.customGroups[0] || 'Khối 10');
   const [newTeamGender, setNewTeamGender] = useState<TeamGender>('male');
+  const [newTeamTournamentId, setNewTeamTournamentId] = useState<string>(
+    config.activeTournamentId && config.activeTournamentId !== 'ALL'
+      ? config.activeTournamentId
+      : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID
+  );
+  const [newTeamSportId, setNewTeamSportId] = useState<string>(config.activeSportId || 'volleyball');
+  const [newTeamCategoryId, setNewTeamCategoryId] = useState<string>(
+    config.activeCategoryId && config.activeCategoryId !== 'ALL' ? config.activeCategoryId : ''
+  );
   const [newTeamCoach, setNewTeamCoach] = useState('');
   const [newTeamColor, setNewTeamColor] = useState('#0284c7');
 
@@ -100,29 +164,35 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
     user.role === 'secretary' ||
     user.role === 'athlete';
 
-  // Athlete count map per team
+  // Scoped athletes for current tournament + sport + category
+  const scopedAthletes = useMemo(() => {
+    return athletes.filter((a) => {
+      const sc = getEffectiveAthleteScope(a, teams);
+      if (!matchesTournamentScope(sc.tournamentId, tournamentFilter)) return false;
+      if (!matchesSportScope(sc.sportId, sportFilter)) return false;
+      if (!matchesCategoryScope(sc.categoryId, sc.gender, categoryFilter, activeFilterSport)) {
+        return false;
+      }
+      return true;
+    });
+  }, [athletes, teams, tournamentFilter, sportFilter, categoryFilter, activeFilterSport]);
+
+  // Athlete count map per team (scoped)
   const athleteCountByTeam = useMemo(() => {
     const map = new Map<string, number>();
-    athletes.forEach((a) => {
+    scopedAthletes.forEach((a) => {
       const current = map.get(a.teamId) || 0;
       map.set(a.teamId, current + 1);
     });
     return map;
-  }, [athletes]);
+  }, [scopedAthletes]);
 
   // Filtered teams with venue order: Điểm chính (K10, K11, K12) first, then Phân hiệu (Khối 10, Khối 11, Khối 12)
   const filteredTeams = useMemo(() => {
     const list = teams.filter((t) => {
-      // Sport scope: if team has sportId, must match activeSportId
-      if (t.sportId && t.sportId !== config.activeSportId) return false;
-
-      // Category scope: if activeCategoryId is set and team has categoryId, must match
-      if (
-        config.activeCategoryId &&
-        config.activeCategoryId !== 'ALL' &&
-        t.categoryId &&
-        t.categoryId !== config.activeCategoryId
-      ) {
+      if (!matchesTournamentScope(t.tournamentId, tournamentFilter)) return false;
+      if (!matchesSportScope(t.sportId, sportFilter)) return false;
+      if (!matchesCategoryScope(t.categoryId, t.gender, categoryFilter, activeFilterSport)) {
         return false;
       }
 
@@ -143,12 +213,27 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
     });
 
     return sortTeamsByVenue(list);
-  }, [teams, config.activeSportId, config.activeCategoryId, selectedVenue, selectedGroup, selectedGender, searchQuery]);
+  }, [
+    teams,
+    tournamentFilter,
+    sportFilter,
+    categoryFilter,
+    activeFilterSport,
+    selectedVenue,
+    selectedGroup,
+    selectedGender,
+    searchQuery,
+  ]);
 
-  // Summary statistics for current sport
+  // Summary statistics for current tournament, sport & category scope
   const currentSportTeams = useMemo(() => {
-    return teams.filter((t) => !t.sportId || t.sportId === config.activeSportId);
-  }, [teams, config.activeSportId]);
+    return teams.filter(
+      (t) =>
+        matchesTournamentScope(t.tournamentId, tournamentFilter) &&
+        matchesSportScope(t.sportId, sportFilter) &&
+        matchesCategoryScope(t.categoryId, t.gender, categoryFilter, activeFilterSport)
+    );
+  }, [teams, tournamentFilter, sportFilter, categoryFilter, activeFilterSport]);
 
   const teamStats = useMemo(() => {
     const total = currentSportTeams.length;
@@ -160,11 +245,11 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
     return { total, male, female, mixed, mainVenueCount, branchVenueCount };
   }, [currentSportTeams]);
 
-  // View mode: 'by_group' (theo bảng / khối), 'table' (bảng tổng hợp gọn gàng), 'grid' (lưới thẻ)
+  // View mode: 'by_group' (nhóm theo Giải -> Môn -> Nội dung -> Bảng/Khối), 'table', 'grid'
   const [viewMode, setViewMode] = useState<'by_group' | 'table' | 'grid'>('by_group');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
-  // Grouped teams sorted by venue: Điểm chính (K10, K11, K12) first, then Phân hiệu
+  // Flat group counts for quick chips bar
   const teamsByGroup = useMemo(() => {
     const map: Record<string, Team[]> = {};
     const sortedGroups = sortGroupsByVenue(config.customGroups);
@@ -179,8 +264,189 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
     return map;
   }, [filteredTeams, config.customGroups]);
 
-  const handleToggleGroupCollapse = (grp: string) => {
-    setCollapsedGroups((prev) => ({ ...prev, [grp]: !prev[grp] }));
+  // Hierarchical grouping: Giải đấu -> Môn thi đấu -> Nội dung -> Bảng / Khối
+  const hierarchyTeams = useMemo(() => {
+    type GroupBucket = { groupName: string; collapseKey: string; teams: Team[] };
+    type CategoryBucket = {
+      categoryId: string;
+      categoryName: string;
+      groups: GroupBucket[];
+      teamCount: number;
+    };
+    type SportBucket = {
+      sportId: string;
+      sportName: string;
+      categories: CategoryBucket[];
+      teamCount: number;
+    };
+    type TournamentBucket = {
+      tournamentId: string;
+      tournamentName: string;
+      sports: SportBucket[];
+      teamCount: number;
+    };
+
+    const tMap = new Map<
+      string,
+      {
+        tournamentId: string;
+        tournamentName: string;
+        sportsMap: Map<
+          string,
+          {
+            sportId: string;
+            sportName: string;
+            catsMap: Map<
+              string,
+              {
+                categoryId: string;
+                categoryName: string;
+                groupsMap: Map<string, Team[]>;
+              }
+            >;
+          }
+        >;
+      }
+    >();
+
+    const getTournamentDisplay = (tid?: string, fallbackName?: string) => {
+      const id = tid && tid.trim() !== '' ? tid : DEFAULT_TOURNAMENT_ID;
+      const matched = tournaments.find((tr) => tr.id === id);
+      return {
+        id,
+        name: matched?.name || fallbackName || config.tournamentName || 'Giải đấu mặc định',
+      };
+    };
+
+    filteredTeams.forEach((team) => {
+      const tInfo = getTournamentDisplay(team.tournamentId, team.tournamentName);
+      const sId = team.sportId && team.sportId.trim() !== '' ? team.sportId : 'volleyball';
+      const sportObj = orderedSports.find((sp) => sp.id === sId);
+      const sName = sportObj?.name || sId;
+
+      const matchedCat = sportObj?.categories?.find(
+        (c) =>
+          (team.categoryId && (c.id === team.categoryId || c.name.toLowerCase() === team.categoryId.toLowerCase())) ||
+          (team.categoryName && c.name.toLowerCase() === team.categoryName.toLowerCase()) ||
+          (!team.categoryId && !team.categoryName && team.gender && c.gender === team.gender)
+      );
+      const cId = matchedCat?.id || team.categoryId || (team.gender ? `gender_${team.gender}` : '__GENERAL__');
+      const cName =
+        matchedCat?.name ||
+        team.categoryName ||
+        (team.gender === 'female'
+          ? 'Nữ'
+          : team.gender === 'mixed'
+          ? 'Hỗn hợp'
+          : team.gender === 'male'
+          ? 'Nam'
+          : 'Nội dung chung');
+
+      if (!tMap.has(tInfo.id)) {
+        tMap.set(tInfo.id, {
+          tournamentId: tInfo.id,
+          tournamentName: tInfo.name,
+          sportsMap: new Map(),
+        });
+      }
+      const tNode = tMap.get(tInfo.id)!;
+
+      if (!tNode.sportsMap.has(sId)) {
+        tNode.sportsMap.set(sId, {
+          sportId: sId,
+          sportName: sName,
+          catsMap: new Map(),
+        });
+      }
+      const sNode = tNode.sportsMap.get(sId)!;
+
+      if (!sNode.catsMap.has(cId)) {
+        sNode.catsMap.set(cId, {
+          categoryId: cId,
+          categoryName: cName,
+          groupsMap: new Map(),
+        });
+      }
+      const cNode = sNode.catsMap.get(cId)!;
+
+      const grp = team.group || 'Khác';
+      if (!cNode.groupsMap.has(grp)) {
+        cNode.groupsMap.set(grp, []);
+      }
+      cNode.groupsMap.get(grp)!.push(team);
+    });
+
+    const result: TournamentBucket[] = [];
+    tMap.forEach((tNode) => {
+      const sportsArr: SportBucket[] = [];
+      let tCount = 0;
+
+      // Sort sports according to orderedSports
+      const sportIdsSorted = Array.from(tNode.sportsMap.keys()).sort((a, b) => {
+        const ia = orderedSports.findIndex((s) => s.id === a);
+        const ib = orderedSports.findIndex((s) => s.id === b);
+        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+      });
+
+      sportIdsSorted.forEach((sId) => {
+        const sNode = tNode.sportsMap.get(sId)!;
+        const catsArr: CategoryBucket[] = [];
+        let sCount = 0;
+
+        sNode.catsMap.forEach((cNode) => {
+          const groupNames = sortGroupsByVenue(Array.from(cNode.groupsMap.keys()));
+          const groupsArr: GroupBucket[] = [];
+          let cCount = 0;
+
+          groupNames.forEach((groupName) => {
+            if (selectedGroup !== 'ALL' && groupName !== selectedGroup) return;
+            if (selectedVenue !== 'ALL' && getVenueForGroup(groupName) !== selectedVenue) return;
+            const grpTeams = cNode.groupsMap.get(groupName) || [];
+            cCount += grpTeams.length;
+            groupsArr.push({
+              groupName,
+              collapseKey: `${tNode.tournamentId}__${sNode.sportId}__${cNode.categoryId}__${groupName}`,
+              teams: grpTeams,
+            });
+          });
+
+          if (groupsArr.length > 0) {
+            sCount += cCount;
+            catsArr.push({
+              categoryId: cNode.categoryId,
+              categoryName: cNode.categoryName,
+              groups: groupsArr,
+              teamCount: cCount,
+            });
+          }
+        });
+
+        if (catsArr.length > 0) {
+          tCount += sCount;
+          sportsArr.push({
+            sportId: sNode.sportId,
+            sportName: sNode.sportName,
+            categories: catsArr,
+            teamCount: sCount,
+          });
+        }
+      });
+
+      if (sportsArr.length > 0) {
+        result.push({
+          tournamentId: tNode.tournamentId,
+          tournamentName: tNode.tournamentName,
+          sports: sportsArr,
+          teamCount: tCount,
+        });
+      }
+    });
+
+    return result;
+  }, [filteredTeams, tournaments, orderedSports, config.tournamentName, selectedGroup, selectedVenue]);
+
+  const handleToggleGroupCollapse = (collapseKey: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [collapseKey]: !prev[collapseKey] }));
   };
 
   const handleExpandAllGroups = () => {
@@ -189,17 +455,51 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
 
   const handleCollapseAllGroups = () => {
     const next: Record<string, boolean> = {};
-    Object.keys(teamsByGroup).forEach((g) => {
-      next[g] = true;
-    });
+    hierarchyTeams.forEach((tb) =>
+      tb.sports.forEach((sb) =>
+        sb.categories.forEach((cb) =>
+          cb.groups.forEach((gb) => {
+            next[gb.collapseKey] = true;
+          })
+        )
+      )
+    );
     setCollapsedGroups(next);
   };
 
-  const handleOpenAddTeamForGroup = (groupName: string) => {
+  const handleOpenAddTeamForGroup = (
+    groupName: string,
+    prefillTournamentId?: string,
+    prefillSportId?: string,
+    prefillCategoryId?: string
+  ) => {
+    const defaultTourId =
+      prefillTournamentId ||
+      (tournamentFilter !== 'ALL'
+        ? tournamentFilter
+        : config.activeTournamentId && config.activeTournamentId !== 'ALL'
+        ? config.activeTournamentId
+        : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID);
+    const defaultSportId =
+      prefillSportId || (sportFilter !== 'ALL' ? sportFilter : config.activeSportId || 'volleyball');
+    const cleanPrefillCat =
+      prefillCategoryId && !prefillCategoryId.startsWith('gender_') && prefillCategoryId !== '__GENERAL__'
+        ? prefillCategoryId
+        : '';
+    const defaultCatId =
+      cleanPrefillCat ||
+      (categoryFilter !== 'ALL'
+        ? categoryFilter
+        : config.activeCategoryId && config.activeCategoryId !== 'ALL'
+        ? config.activeCategoryId
+        : '');
     setEditingTeam(null);
     setNewTeamName('');
     setNewTeamGroup(groupName);
     setNewTeamGender('male');
+    setNewTeamTournamentId(defaultTourId);
+    setNewTeamSportId(defaultSportId);
+    setNewTeamCategoryId(defaultCatId);
     setNewTeamCoach('');
     setNewTeamColor('#0284c7');
     setIsAddingTeam(true);
@@ -255,10 +555,26 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
 
   // Add / Edit Modal handlers
   const handleOpenAddTeam = () => {
+    const defaultTourId =
+      tournamentFilter !== 'ALL'
+        ? tournamentFilter
+        : config.activeTournamentId && config.activeTournamentId !== 'ALL'
+        ? config.activeTournamentId
+        : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID;
+    const defaultSportId = sportFilter !== 'ALL' ? sportFilter : config.activeSportId || 'volleyball';
+    const defaultCatId =
+      categoryFilter !== 'ALL'
+        ? categoryFilter
+        : config.activeCategoryId && config.activeCategoryId !== 'ALL'
+        ? config.activeCategoryId
+        : '';
     setEditingTeam(null);
     setNewTeamName('');
     setNewTeamGroup(config.customGroups[0] || 'Khối 10');
     setNewTeamGender('male');
+    setNewTeamTournamentId(defaultTourId);
+    setNewTeamSportId(defaultSportId);
+    setNewTeamCategoryId(defaultCatId);
     setNewTeamCoach('');
     setNewTeamColor('#0284c7');
     setIsAddingTeam(true);
@@ -269,6 +585,14 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
     setNewTeamName(team.name);
     setNewTeamGroup(team.group);
     setNewTeamGender((team.gender as TeamGender) || 'male');
+    setNewTeamTournamentId(
+      team.tournamentId ||
+        (config.activeTournamentId && config.activeTournamentId !== 'ALL'
+          ? config.activeTournamentId
+          : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID)
+    );
+    setNewTeamSportId(team.sportId || config.activeSportId || 'volleyball');
+    setNewTeamCategoryId(team.categoryId || '');
     setNewTeamCoach(team.coachName || '');
     setNewTeamColor(team.color || (team.gender === 'female' ? '#e11d48' : '#0284c7'));
     setIsAddingTeam(true);
@@ -281,10 +605,17 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
       return;
     }
 
+    const chosenTournament = tournaments.find((tr) => tr.id === newTeamTournamentId);
+    const chosenSport = orderedSports.find((s) => s.id === newTeamSportId);
+    const chosenCat = chosenSport?.categories?.find((c) => c.id === newTeamCategoryId);
+
     const teamToSave: Team = {
       id: editingTeam ? editingTeam.id : 'T_' + Date.now(),
-      sportId: editingTeam?.sportId || config.activeSportId,
-      categoryId: editingTeam?.categoryId || (config.activeCategoryId !== 'ALL' ? config.activeCategoryId : undefined),
+      tournamentId: newTeamTournamentId || DEFAULT_TOURNAMENT_ID,
+      tournamentName: chosenTournament?.name || config.tournamentName,
+      sportId: newTeamSportId || config.activeSportId,
+      categoryId: newTeamCategoryId || undefined,
+      categoryName: chosenCat?.name || undefined,
       name: newTeamName.trim(),
       group: newTeamGroup,
       gender: newTeamGender,
@@ -467,10 +798,12 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
             <span>Tổng VĐV Trong Đội</span>
             <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           </div>
-          <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">
-            {athletes.length}
+          <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">
+            {scopedAthletes.length}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Đã đăng ký vào các đội</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            {activeFilterSport ? `Thuộc môn ${activeFilterSport.name}` : 'Thuộc tất cả các môn'}
+          </div>
         </div>
       </div>
 
@@ -545,6 +878,80 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
             className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl outline-none focus:ring-2 focus:ring-sky-500"
           />
         </div>
+
+        {/* Tournament Filter */}
+        {tournaments.length > 0 && (
+          <div className="flex items-center gap-1.5 text-xs text-slate-500">
+            <span>Giải:</span>
+            <select
+              value={tournamentFilter}
+              onChange={(e) => {
+                const val = e.target.value;
+                setTournamentFilter(val);
+                onSelectTournament?.(val);
+              }}
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-200 max-w-[200px]"
+            >
+              <option value="ALL">Tất cả giải đấu ({teams.length})</option>
+              {tournaments.map((tr) => (
+                <option key={tr.id} value={tr.id}>
+                  {tr.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Sport Filter */}
+        {orderedSports.length > 0 && (
+          <div className="flex items-center gap-1.5 text-xs text-slate-500">
+            <span>Môn:</span>
+            <select
+              value={sportFilter}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSportFilter(val);
+                setCategoryFilter('ALL');
+                if (onSelectSport) {
+                  onSelectSport(val);
+                }
+              }}
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-200"
+            >
+              <option value="ALL">Tất cả các môn ({teams.length})</option>
+              {orderedSports.map((sp) => (
+                <option key={sp.id} value={sp.id}>
+                  {sp.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Category Filter */}
+        {activeFilterSport?.categories && activeFilterSport.categories.length > 0 && (
+          <div className="flex items-center gap-1.5 text-xs text-slate-500">
+            <span>Nội dung:</span>
+            <select
+              value={categoryFilter}
+              onChange={(e) => {
+                const val = e.target.value;
+                setCategoryFilter(val);
+                if (sportFilter === config.activeSportId && onSelectCategory) {
+                  onSelectCategory(val);
+                }
+              }}
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-200"
+            >
+              <option value="ALL">Tất cả nội dung</option>
+              {activeFilterSport.categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Group / Block Filter */}
         <div className="flex items-center gap-1.5 text-xs text-slate-500">
@@ -757,111 +1164,154 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
           </div>
         </div>
       ) : viewMode === 'by_group' ? (
-        /* MODE 1: GROUPED BY TABLE / BLOCK (GỌN GÀNG, THEO TỪNG BẢNG/KHỐI) */
-        <div className="space-y-5">
-          {Object.entries(teamsByGroup)
-            .filter(([groupName]) => {
-              if (selectedGroup !== 'ALL' && groupName !== selectedGroup) return false;
-              if (selectedVenue !== 'ALL' && getVenueForGroup(groupName) !== selectedVenue) return false;
-              return true;
-            })
-            .map(([groupName, groupTeams]) => {
-              const isCollapsed = !!collapsedGroups[groupName];
-              const grpTeamIds = groupTeams.map((t) => t.id);
-              const isAllInGrpSelected =
-                grpTeamIds.length > 0 && grpTeamIds.every((id) => selectedTeamIds.includes(id));
-              const maleCount = groupTeams.filter((t) => !t.gender || t.gender === 'male').length;
-              const femaleCount = groupTeams.filter((t) => t.gender === 'female').length;
-              const totalAthletesInGroup = groupTeams.reduce(
-                (sum, t) => sum + (athleteCountByTeam.get(t.id) || 0),
-                0
-              );
-              const venueInfo = getVenueInfo(groupName, config.venues);
+        /* MODE 1: HIERARCHICALLY GROUPED BY GIẢI ĐẤU → MÔN THI ĐẤU → NỘI DUNG → BẢNG / KHỐI */
+        <div className="space-y-6">
+          {hierarchyTeams.map((tBucket) => (
+            <section key={tBucket.tournamentId} className="space-y-4">
+              {/* Level 1: Tournament Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Trophy className="w-4 h-4 text-amber-500 shrink-0" />
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+                    {tBucket.tournamentName}
+                  </h3>
+                </div>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                  {tBucket.sports.length} môn · {tBucket.teamCount} đội
+                </span>
+              </div>
 
-              return (
-                <div
-                  key={groupName}
-                  className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-2xs overflow-hidden transition"
-                >
-                  {/* Group Header Bar */}
-                  <div className="p-4 sm:p-5 bg-gradient-to-r from-slate-50 via-sky-50/30 to-white dark:from-slate-900 dark:via-slate-900 dark:to-slate-900 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleGroupCollapse(groupName)}
-                        className="w-8 h-8 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-sky-600 hover:border-sky-400 transition cursor-pointer"
-                        title={isCollapsed ? 'Mở rộng bảng này' : 'Thu gọn bảng này'}
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight className="w-4 h-4" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4" />
-                        )}
-                      </button>
-
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3
-                            onClick={() => handleToggleGroupCollapse(groupName)}
-                            className="font-extrabold text-base text-slate-900 dark:text-white cursor-pointer hover:text-sky-600 transition"
-                          >
-                            {groupName}
-                          </h3>
-                          <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold border ${venueInfo.badgeColor}`}
-                            title={venueInfo.description}
-                          >
-                            <span>{venueInfo.icon}</span>
-                            <span>{venueInfo.name}</span>
+              {tBucket.sports.map((sBucket) => (
+                <div key={`${tBucket.tournamentId}_${sBucket.sportId}`} className="space-y-4">
+                  {sBucket.categories.map((cBucket) => (
+                    <div
+                      key={`${tBucket.tournamentId}_${sBucket.sportId}_${cBucket.categoryId}`}
+                      className="space-y-3"
+                    >
+                      {/* Level 2 & 3: Sport & Category Context Line */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                        <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                          <span className="font-extrabold text-sky-700 dark:text-sky-400 uppercase tracking-wide">
+                            {sBucket.sportName}
                           </span>
-                          <span className="text-xs text-slate-400">·</span>
-                          <span className="text-xs font-bold text-sky-600 dark:text-sky-400">
-                            {groupTeams.length} đội
+                          <span className="text-slate-300 dark:text-slate-700">›</span>
+                          <span className="font-bold text-slate-800 dark:text-slate-200">
+                            {cBucket.categoryName}
                           </span>
                         </div>
-
-                        {/* Unboxed Metadata (Zero-pill discipline) */}
-                        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          <span>{maleCount} Nam</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{femaleCount} Nữ</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{totalAthletesInGroup} VĐV đã đăng ký</span>
-                        </div>
+                        <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                          {cBucket.groups.length} bảng · {cBucket.teamCount} đội
+                        </span>
                       </div>
-                    </div>
 
-                    {/* Group Header Controls */}
-                    <div className="flex items-center gap-2">
-                      {groupTeams.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleGroupSelect(grpTeamIds)}
-                          className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 border border-transparent hover:border-slate-200 dark:hover:border-slate-700 transition flex items-center gap-1.5 cursor-pointer"
-                          title="Chọn tất cả đội trong bảng này"
-                        >
-                          {isAllInGrpSelected ? (
-                            <CheckSquare className="w-3.5 h-3.5 text-sky-600" />
-                          ) : (
-                            <Square className="w-3.5 h-3.5 text-slate-400" />
-                          )}
-                          <span>Chọn bảng ({groupTeams.length})</span>
-                        </button>
-                      )}
+                      {/* Level 4: Groups / Blocks */}
+                      {cBucket.groups.map(({ groupName, collapseKey, teams: groupTeams }) => {
+                        const isCollapsed = !!collapsedGroups[collapseKey];
+                        const grpTeamIds = groupTeams.map((t) => t.id);
+                        const isAllInGrpSelected =
+                          grpTeamIds.length > 0 &&
+                          grpTeamIds.every((id) => selectedTeamIds.includes(id));
+                        const maleCount = groupTeams.filter(
+                          (t) => !t.gender || t.gender === 'male'
+                        ).length;
+                        const femaleCount = groupTeams.filter((t) => t.gender === 'female').length;
+                        const totalAthletesInGroup = groupTeams.reduce(
+                          (sum, t) => sum + (athleteCountByTeam.get(t.id) || 0),
+                          0
+                        );
+                        const venueInfo = getVenueInfo(groupName, config.venues);
 
-                      {canManage && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenAddTeamForGroup(groupName)}
-                          className="px-3 py-1.5 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
-                          title={`Thêm đội mới vào ${groupName}`}
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Thêm vào {groupName}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                        return (
+                          <div
+                            key={collapseKey}
+                            className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-2xs overflow-hidden transition"
+                          >
+                            {/* Group Header Bar */}
+                            <div className="p-4 sm:p-5 bg-gradient-to-r from-slate-50 via-sky-50/30 to-white dark:from-slate-900 dark:via-slate-900 dark:to-slate-900 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleGroupCollapse(collapseKey)}
+                                  className="w-8 h-8 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-sky-600 hover:border-sky-400 transition cursor-pointer"
+                                  title={isCollapsed ? 'Mở rộng bảng này' : 'Thu gọn bảng này'}
+                                >
+                                  {isCollapsed ? (
+                                    <ChevronRight className="w-4 h-4" />
+                                  ) : (
+                                    <ChevronDown className="w-4 h-4" />
+                                  )}
+                                </button>
+
+                                <div>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <h4
+                                      onClick={() => handleToggleGroupCollapse(collapseKey)}
+                                      className="font-extrabold text-base text-slate-900 dark:text-white cursor-pointer hover:text-sky-600 transition"
+                                    >
+                                      {groupName}
+                                    </h4>
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold border ${venueInfo.badgeColor}`}
+                                      title={venueInfo.description}
+                                    >
+                                      <span>{venueInfo.icon}</span>
+                                      <span>{venueInfo.name}</span>
+                                    </span>
+                                    <span className="text-xs text-slate-400">·</span>
+                                    <span className="text-xs font-bold text-sky-600 dark:text-sky-400 tabular-nums">
+                                      {groupTeams.length} đội
+                                    </span>
+                                  </div>
+
+                                  {/* Unboxed Metadata */}
+                                  <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                    <span>{maleCount} Nam</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{femaleCount} Nữ</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{totalAthletesInGroup} VĐV đã đăng ký</span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Group Header Controls */}
+                              <div className="flex items-center gap-2">
+                                {groupTeams.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleGroupSelect(grpTeamIds)}
+                                    className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 border border-transparent hover:border-slate-200 dark:hover:border-slate-700 transition flex items-center gap-1.5 cursor-pointer"
+                                    title="Chọn tất cả đội trong bảng này"
+                                  >
+                                    {isAllInGrpSelected ? (
+                                      <CheckSquare className="w-3.5 h-3.5 text-sky-600" />
+                                    ) : (
+                                      <Square className="w-3.5 h-3.5 text-slate-400" />
+                                    )}
+                                    <span>Chọn bảng ({groupTeams.length})</span>
+                                  </button>
+                                )}
+
+                                {canManage && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleOpenAddTeamForGroup(
+                                        groupName,
+                                        tBucket.tournamentId,
+                                        sBucket.sportId,
+                                        cBucket.categoryId
+                                      )
+                                    }
+                                    className="px-3 py-1.5 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                                    title={`Thêm đội mới vào ${groupName}`}
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>Thêm vào {groupName}</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
 
                   {/* Group Table / Roster Body */}
                   {!isCollapsed && (
@@ -1063,6 +1513,12 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
                 </div>
               );
             })}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </section>
+          ))}
         </div>
       ) : viewMode === 'table' ? (
         /* MODE 2: UNIFIED DENSE TABLE (BẢNG TỔNG HỢP TOÀN BỘ) */
@@ -1547,6 +2003,67 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
                 />
               </div>
 
+              {tournaments.length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
+                    Giải Đấu
+                  </label>
+                  <select
+                    value={newTeamTournamentId}
+                    onChange={(e) => setNewTeamTournamentId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-sky-500 outline-none font-semibold"
+                  >
+                    {tournaments.map((tr) => (
+                      <option key={tr.id} value={tr.id}>
+                        {tr.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {orderedSports.length > 0 && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
+                      Môn Thi Đấu
+                    </label>
+                    <select
+                      value={newTeamSportId}
+                      onChange={(e) => {
+                        setNewTeamSportId(e.target.value);
+                        setNewTeamCategoryId('');
+                      }}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-sky-500 outline-none font-semibold"
+                    >
+                      {orderedSports.map((sp) => (
+                        <option key={sp.id} value={sp.id}>
+                          {sp.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
+                      Nội Dung Thi Đấu
+                    </label>
+                    <select
+                      value={newTeamCategoryId}
+                      onChange={(e) => setNewTeamCategoryId(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-sky-500 outline-none font-semibold"
+                    >
+                      <option value="">Chung / Tất cả nội dung</option>
+                      {(orderedSports.find((s) => s.id === newTeamSportId)?.categories || []).map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold uppercase text-slate-500 mb-1">
@@ -1652,6 +2169,8 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
         isOpen={isExcelImportModalOpen}
         onClose={() => setIsExcelImportModalOpen(false)}
         config={config}
+        sports={orderedSports}
+        tournaments={tournaments}
         existingTeams={teams}
         existingTeamsCount={teams.length}
         user={user}

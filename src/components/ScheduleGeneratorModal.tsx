@@ -21,9 +21,15 @@ import {
   Crown,
   Shuffle as ShuffleIcon,
 } from 'lucide-react';
-import { Athlete, Match, StandingItem, Team, TournamentConfig, Sport } from '../types';
+import { Athlete, Match, StandingItem, Team, Tournament, TournamentConfig, Sport } from '../types';
 import { getVenueForGroup, getVenueInfo, sortGroupsByVenue } from '../services/venueService';
-import { getMindSportSideLabels, isMindSport } from '../services/initialData';
+import {
+  DEFAULT_TOURNAMENT_ID,
+  getEffectiveAthleteScope,
+  getMindSportSideLabels,
+  isMindSport,
+  matchesTournamentScope,
+} from '../services/initialData';
 import {
   athletesToChessParticipants,
   computeChessStats,
@@ -40,6 +46,7 @@ interface ScheduleGeneratorModalProps {
   teams: Team[];
   athletes?: Athlete[];
   matches: Match[];
+  tournaments?: Tournament[];
   config: TournamentConfig;
   sports?: Sport[];
   standingsByGroup?: Record<string, StandingItem[]>;
@@ -52,6 +59,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
   teams = [],
   athletes = [],
   matches = [],
+  tournaments = [],
   config,
   sports = [],
   standingsByGroup = {},
@@ -63,7 +71,10 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
     isMindSport(config?.activeSportId, initialSportObj) ? 'chess_xiangqi' : 'group_stage'
   );
 
-  // Sport & Category Filters inside modal
+  // Tournament, Sport & Category Filters inside modal
+  const [selectedTournamentId, setSelectedTournamentId] = useState<string>(
+    config?.activeTournamentId || 'ALL'
+  );
   const [selectedSportId, setSelectedSportId] = useState<string>(config?.activeSportId || 'ALL');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(config?.activeCategoryId || 'ALL');
 
@@ -122,14 +133,36 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
   const currentSport = safeSports.find((s) => s.id === selectedSportId);
   const categoriesList = currentSport?.categories || [];
 
-  // Filter teams for selected sport & category with full null-safety
+  // Filter teams & matches for selected tournament, sport & category with full null-safety
   const safeTeams = Array.isArray(teams) ? teams.filter(Boolean) : [];
   const safeMatches = Array.isArray(matches) ? matches.filter(Boolean) : [];
   const safeStandings = standingsByGroup || {};
 
+  const scopedMatches = useMemo(() => {
+    return safeMatches.filter((m) =>
+      matchesTournamentScope(m.tournamentId, selectedTournamentId)
+    );
+  }, [safeMatches, selectedTournamentId]);
+
+  const resolvedTournamentId = useMemo(() => {
+    return selectedTournamentId !== 'ALL'
+      ? selectedTournamentId
+      : tournaments?.[0]?.id || DEFAULT_TOURNAMENT_ID;
+  }, [selectedTournamentId, tournaments]);
+
+  const resolvedTournamentName = useMemo(() => {
+    return (
+      tournaments?.find((t) => t.id === resolvedTournamentId)?.name ||
+      config?.tournamentName
+    );
+  }, [tournaments, resolvedTournamentId, config?.tournamentName]);
+
   const activeSportTeams = useMemo(() => {
     return safeTeams.filter((t) => {
       if (!t) return false;
+
+      // 0. Tournament filter
+      if (!matchesTournamentScope(t.tournamentId, selectedTournamentId)) return false;
 
       // 1. Sport filter
       if (selectedSportId && selectedSportId !== 'ALL') {
@@ -156,7 +189,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
       }
       return true;
     });
-  }, [safeTeams, selectedSportId, selectedCategoryId, categoriesList]);
+  }, [safeTeams, selectedTournamentId, selectedSportId, selectedCategoryId, categoriesList]);
 
   // --- CHESS / XIANGQI COMPUTATIONS ---
   const effectiveChessSportId = useMemo(() => {
@@ -177,6 +210,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
   const chessTeamPool = useMemo(() => {
     return safeTeams.filter((t) => {
       if (!t) return false;
+      if (!matchesTournamentScope(t.tournamentId, selectedTournamentId)) return false;
       if (t.sportId && t.sportId !== effectiveChessSportId) return false;
       if (selectedCategoryId && selectedCategoryId !== 'ALL') {
         if (t.categoryId && t.categoryId !== selectedCategoryId) {
@@ -192,10 +226,12 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
       if (chessGroupFilter !== 'ALL' && (t.group || '') !== chessGroupFilter) return false;
       return true;
     });
-  }, [safeTeams, effectiveChessSportId, selectedCategoryId, effectiveChessCategoryName, chessGroupFilter]);
+  }, [safeTeams, selectedTournamentId, effectiveChessSportId, selectedCategoryId, effectiveChessCategoryName, chessGroupFilter]);
 
   const chessAthletePool = useMemo(() => {
-    const safeAthletes = Array.isArray(athletes) ? athletes.filter(Boolean) : [];
+    const safeAthletes = (Array.isArray(athletes) ? athletes.filter(Boolean) : []).filter((a) =>
+      matchesTournamentScope(getEffectiveAthleteScope(a, safeTeams).tournamentId, selectedTournamentId)
+    );
     const converted = athletesToChessParticipants(
       safeAthletes,
       effectiveChessSportId,
@@ -205,7 +241,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
     return converted.filter(
       (t) => chessGroupFilter === 'ALL' || (t.group || '') === chessGroupFilter
     );
-  }, [athletes, effectiveChessSportId, selectedCategoryId, effectiveChessCategoryName, chessGroupFilter]);
+  }, [athletes, safeTeams, selectedTournamentId, effectiveChessSportId, selectedCategoryId, effectiveChessCategoryName, chessGroupFilter]);
 
   const chessRawPool = chessParticipantSource === 'athletes' ? chessAthletePool : chessTeamPool;
 
@@ -217,12 +253,12 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
   const swissRoundInfo = useMemo(
     () =>
       detectNextSwissRoundInfo(
-        safeMatches,
+        scopedMatches,
         effectiveChessSportId,
         selectedCategoryId,
         chessGroupFilter
       ),
-    [safeMatches, effectiveChessSportId, selectedCategoryId, chessGroupFilter]
+    [scopedMatches, effectiveChessSportId, selectedCategoryId, chessGroupFilter]
   );
 
   // Sync suggested Swiss round number when existing rounds change
@@ -239,7 +275,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
     () =>
       computeChessStats(
         chessActiveParticipants,
-        safeMatches,
+        scopedMatches,
         effectiveChessSportId,
         selectedCategoryId,
         chessGroupFilter,
@@ -250,7 +286,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
       ),
     [
       chessActiveParticipants,
-      safeMatches,
+      scopedMatches,
       effectiveChessSportId,
       selectedCategoryId,
       chessGroupFilter,
@@ -271,7 +307,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
     if (chessFormat === 'swiss') {
       const res = generateSwissRoundMatches({
         participants: chessActiveParticipants,
-        existingMatches: safeMatches,
+        existingMatches: scopedMatches,
         roundNumber: Math.max(1, chessSwissRoundNumber),
         sportId: effectiveChessSportId,
         sport: effectiveChessSport,
@@ -286,7 +322,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
         seedingMethod: chessSwissRoundNumber === 1 ? chessSwissSeeding : 'standings',
         refereeName: config?.referee || '',
         secretaryName: config?.secretary || '',
-        existingMatchCount: safeMatches.length,
+        existingMatchCount: scopedMatches.length,
         ptsWin: effectiveChessSport?.ptsWin ?? 1,
         ptsDraw: effectiveChessSport?.ptsDraw ?? 0.5,
         ptsLoss: effectiveChessSport?.ptsLoss ?? 0,
@@ -319,7 +355,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
   }, [
     chessActiveParticipants,
     chessFormat,
-    safeMatches,
+    scopedMatches,
     chessSwissRoundNumber,
     effectiveChessSportId,
     effectiveChessSport,
@@ -338,7 +374,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
     config?.secretary,
   ]);
 
-  // Derived available groups: dynamically combining config.customGroups AND all team groups
+  // Derived available groups: dynamically combining config.customGroups AND activeSportTeams groups
   const availableGroups = useMemo(() => {
     const set = new Set<string>();
     (config?.customGroups || []).forEach((g) => {
@@ -347,13 +383,10 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
     activeSportTeams.forEach((t) => {
       if (t?.group && typeof t.group === 'string' && t.group.trim()) set.add(t.group.trim());
     });
-    safeTeams.forEach((t) => {
-      if (t?.group && typeof t.group === 'string' && t.group.trim()) set.add(t.group.trim());
-    });
 
     const list = Array.from(set);
     return sortGroupsByVenue(list);
-  }, [config?.customGroups, activeSportTeams, safeTeams]);
+  }, [config?.customGroups, activeSportTeams]);
 
   // Target groups for group stage
   const targetGroups = selectedGroup === 'ALL' ? availableGroups : [selectedGroup];
@@ -493,8 +526,9 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
   });
 
   // Previous winners from finished matches (safe check)
-  const prevFinishedMatches = safeMatches.filter((m) => {
+  const prevFinishedMatches = scopedMatches.filter((m) => {
     if (!m) return false;
+    if (selectedSportId !== 'ALL' && m.sportId && m.sportId !== selectedSportId) return false;
     if (m.status === 'FINISHED') return true;
     if (m.scores?.set1 && (m.scores.set1.home > 0 || m.scores.set1.away > 0)) return true;
     return false;
@@ -677,7 +711,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
     const startHr = parseInt(tParts[0], 10) || 8;
     const startMin = parseInt(tParts[1], 10) || 0;
     let minOffset = startHr * 60 + startMin;
-    let seq = (groupAppendMode ? safeMatches.length : 0) + 1;
+    let seq = (groupAppendMode ? scopedMatches.length : 0) + 1;
 
     const newMatches: Match[] = previewGroupMatches.map((item, idx) => {
       const h = Math.floor(minOffset / 60);
@@ -685,15 +719,27 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
       const timeStr = `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
       minOffset += groupInterval || 45;
 
+      const resolvedSportId =
+        selectedSportId !== 'ALL'
+          ? selectedSportId
+          : item.home.sportId || (config?.activeSportId !== 'ALL' ? config.activeSportId : safeSports[0]?.id || 'volleyball');
+
       return {
         id: 'M_' + Date.now() + '_' + (seq + idx),
-        sportId: selectedSportId !== 'ALL' ? selectedSportId : config?.activeSportId,
+        tournamentId: item.home.tournamentId || resolvedTournamentId,
+        tournamentName: item.home.tournamentName || resolvedTournamentName,
+        sportId: resolvedSportId,
         categoryId:
           selectedCategoryId !== 'ALL'
             ? selectedCategoryId
-            : config?.activeCategoryId && config.activeCategoryId !== 'ALL'
-            ? config.activeCategoryId
-            : undefined,
+            : item.home.categoryId ||
+              (config?.activeCategoryId && config.activeCategoryId !== 'ALL'
+                ? config.activeCategoryId
+                : undefined),
+        categoryName:
+          selectedCategoryId !== 'ALL'
+            ? categoriesList.find((c) => c.id === selectedCategoryId)?.name
+            : item.home.categoryName,
         code: `Trận ${(seq + idx).toString().padStart(2, '0')}`,
         stage: item.stage,
         pitch: item.pitch,
@@ -756,15 +802,27 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
       else if (pair.stageTitle.includes('Hạng Ba')) prefix = 'Hạng 3';
       else prefix = `Trận ${(seq + idx).toString().padStart(2, '0')}`;
 
+      const resolvedSportId =
+        selectedSportId !== 'ALL'
+          ? selectedSportId
+          : pair.home.sportId || (config?.activeSportId !== 'ALL' ? config.activeSportId : safeSports[0]?.id || 'volleyball');
+
       return {
         id: 'M_KO_' + Date.now() + '_' + (seq + idx),
-        sportId: selectedSportId !== 'ALL' ? selectedSportId : config?.activeSportId,
+        tournamentId: pair.home.tournamentId || resolvedTournamentId,
+        tournamentName: pair.home.tournamentName || resolvedTournamentName,
+        sportId: resolvedSportId,
         categoryId:
           selectedCategoryId !== 'ALL'
             ? selectedCategoryId
-            : config?.activeCategoryId && config.activeCategoryId !== 'ALL'
-            ? config.activeCategoryId
-            : undefined,
+            : pair.home.categoryId ||
+              (config?.activeCategoryId && config.activeCategoryId !== 'ALL'
+                ? config.activeCategoryId
+                : undefined),
+        categoryName:
+          selectedCategoryId !== 'ALL'
+            ? categoriesList.find((c) => c.id === selectedCategoryId)?.name
+            : pair.home.categoryName,
         code: prefix,
         stage: pair.stageTitle,
         pitch: targetPitch,
@@ -813,14 +871,20 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
       return;
     }
 
+    const stampedChessMatches = previewChessSchedule.matches.map((m) => ({
+      ...m,
+      tournamentId: m.home?.tournamentId || m.tournamentId || resolvedTournamentId,
+      tournamentName: m.home?.tournamentName || m.tournamentName || resolvedTournamentName,
+    }));
+
     const sportTitle = effectiveChessSport?.name || chessSideLabels.sportLabel;
     const formatTitle =
       chessFormat === 'swiss'
         ? `Hệ Thụy Sĩ - Ván ${chessSwissRoundNumber}`
         : `Vòng tròn ${chessRrLegs === 2 ? '2 lượt ' : ''}theo ván`;
 
-    const notice = `Đã xếp lịch ${sportTitle} (${formatTitle}): ${previewChessSchedule.matches.length} bàn/ván đấu!`;
-    onApplyMatches(previewChessSchedule.matches, chessAppendMode, notice);
+    const notice = `Đã xếp lịch ${sportTitle} (${formatTitle}): ${stampedChessMatches.length} bàn/ván đấu!`;
+    onApplyMatches(stampedChessMatches, chessAppendMode, notice);
     onClose();
   };
 
@@ -869,6 +933,22 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {tournaments.length > 0 && (
+              <select
+                value={selectedTournamentId}
+                onChange={(e) => setSelectedTournamentId(e.target.value)}
+                className="px-2.5 py-1 text-xs font-semibold bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 rounded-lg outline-none cursor-pointer"
+                title="Chọn giải đấu để lọc đội và gắn lịch"
+              >
+                <option value="ALL">🏆 Tất cả giải đấu</option>
+                {tournaments.map((tr) => (
+                  <option key={tr.id} value={tr.id}>
+                    {tr.name} ({tr.year})
+                  </option>
+                ))}
+              </select>
+            )}
+
             {safeSports.length > 0 && (
               <select
                 value={selectedSportId}

@@ -10,6 +10,7 @@ import {
   Sport,
   StandingItem,
   Team,
+  Tournament,
   TournamentConfig,
   UserAccount,
   UserProfile,
@@ -17,16 +18,24 @@ import {
 import {
   DEFAULT_CONFIG,
   DEFAULT_GUEST_USER,
+  DEFAULT_TOURNAMENT_ID,
+  DEFAULT_TOURNAMENTS,
   INITIAL_SPORTS,
   INITIAL_TEAMS,
   INITIAL_USER_ACCOUNTS,
   SUPER_ADMIN_EMAIL,
+  canManageTournament,
   canUserSyncFirestore,
   computeSetMatchTournamentPoints,
+  ensureTournamentsList,
+  getEffectiveAthleteScope,
   getEffectiveSetPointRules,
   isMindSport,
   isSuperAdminUser,
   loadTournamentState,
+  matchesCategoryScope,
+  matchesSportScope,
+  matchesTournamentScope,
   mergeDefaultSports,
   saveTournamentState,
 } from './services/initialData';
@@ -37,6 +46,8 @@ import {
   subscribeToFirestore,
   testFirestoreConnection,
   syncConfigToFirestore,
+  syncTournamentToFirestore,
+  deleteTournamentFromFirestore,
   syncSportToFirestore,
   syncTeamToFirestore,
   syncMultipleTeamsToFirestore,
@@ -73,6 +84,7 @@ import { MatchMinutesModal } from './components/MatchMinutesModal';
 import { ReportsModal } from './components/ReportsModal';
 import { AuditLogModal } from './components/AuditLogModal';
 import { TournamentFileModal } from './components/TournamentFileModal';
+import { TournamentManagerModal } from './components/TournamentManagerModal';
 
 import { TabOverview } from './components/TabOverview';
 import { TabTeams } from './components/TabTeams';
@@ -88,6 +100,7 @@ export default function App() {
 
   // App core state
   const [config, setConfig] = useState<TournamentConfig>(DEFAULT_CONFIG);
+  const [tournaments, setTournaments] = useState<Tournament[]>(DEFAULT_TOURNAMENTS);
   const [sports, setSports] = useState<Sport[]>(INITIAL_SPORTS);
   const [teams, setTeams] = useState<Team[]>(INITIAL_TEAMS);
   const [athletes, setAthletes] = useState<Athlete[]>([]);
@@ -196,6 +209,24 @@ export default function App() {
     open: boolean;
     mode: 'save' | 'open';
   }>({ open: false, mode: 'save' });
+  const [isTournamentManagerOpen, setIsTournamentManagerOpen] = useState(false);
+
+  // Resolve target tournament for creating/importing new records
+  const resolveTargetTournament = useCallback(
+    (fallbackTourId?: string) => {
+      const targetId =
+        fallbackTourId ||
+        (config.activeTournamentId && config.activeTournamentId !== 'ALL'
+          ? config.activeTournamentId
+          : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID);
+      const found = tournaments.find((t) => t.id === targetId);
+      return {
+        tournamentId: targetId,
+        tournamentName: found?.name || config.tournamentName,
+      };
+    },
+    [config.activeTournamentId, config.tournamentName, tournaments]
+  );
 
   const handleOpenAthleteExcelImport = (teamIdOrName?: string) => {
     if (!currentUser || currentUser.role === 'viewer') {
@@ -235,6 +266,10 @@ export default function App() {
       description: string
     ) => {
       const { authorName, nowFormatted, userRole, userId } = getAuthorStamp();
+      const activeTour =
+        config.activeTournamentId && config.activeTournamentId !== 'ALL'
+          ? tournaments.find((t) => t.id === config.activeTournamentId)
+          : undefined;
       const newLog: AuditLog = {
         id: 'LOG_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
         timestamp: nowFormatted,
@@ -245,13 +280,15 @@ export default function App() {
         entityType,
         entityName,
         description,
+        tournamentId: activeTour?.id || (config.activeTournamentId !== 'ALL' ? config.activeTournamentId : undefined),
+        tournamentName: activeTour?.name || (config.activeTournamentId !== 'ALL' ? config.tournamentName : undefined),
       };
       setAuditLogs((prev) => [newLog, ...prev]);
       syncAuditLogToFirestore(newLog);
       broadcastTournamentUpdate('AUDIT_LOG_ADDED', newLog);
       return { authorName, nowFormatted, newLog };
     },
-    [getAuthorStamp]
+    [getAuthorStamp, config.activeTournamentId, config.tournamentName, tournaments]
   );
 
   // Helper: Enforce authentication on all management operations
@@ -283,6 +320,7 @@ export default function App() {
   useEffect(() => {
     const loaded = loadTournamentState();
     setConfig(loaded.config);
+    if (loaded.tournaments) setTournaments(loaded.tournaments);
     setSports(loaded.sports);
     setTeams(loaded.teams);
     setAthletes(loaded.athletes);
@@ -305,6 +343,11 @@ export default function App() {
     const unsubscribeFirestore = subscribeToFirestore({
       onConfigChange: (remoteConfig) => {
         if (remoteConfig) setConfig((prev) => ({ ...prev, ...remoteConfig }));
+      },
+      onTournamentsChange: (remoteTournaments) => {
+        if (remoteTournaments && remoteTournaments.length > 0) {
+          setTournaments(remoteTournaments);
+        }
       },
       onSportsChange: (remoteSports) => {
         if (remoteSports && remoteSports.length > 0) setSports(mergeDefaultSports(remoteSports));
@@ -353,6 +396,7 @@ export default function App() {
     if (!initialLoaded) return;
     saveTournamentState({
       config,
+      tournaments,
       sports,
       teams,
       athletes,
@@ -361,7 +405,7 @@ export default function App() {
       notifications,
       auditLogs,
     });
-  }, [config, sports, teams, athletes, matches, users, notifications, auditLogs, initialLoaded]);
+  }, [config, tournaments, sports, teams, athletes, matches, users, notifications, auditLogs, initialLoaded]);
 
   // 3. Multi-Tab Realtime Broadcast Synchronization
   useEffect(() => {
@@ -369,12 +413,14 @@ export default function App() {
       if (msg.type === 'TOURNAMENT_STATE_UPDATE') {
         const payload = msg.payload as {
           config?: TournamentConfig;
+          tournaments?: Tournament[];
           sports?: Sport[];
           teams?: Team[];
           athletes?: Athlete[];
           matches?: Match[];
         };
         if (payload.config) setConfig(payload.config);
+        if (payload.tournaments) setTournaments(payload.tournaments);
         if (payload.sports) setSports(payload.sports);
         if (payload.teams) setTeams(payload.teams);
         if (payload.athletes) setAthletes(payload.athletes);
@@ -403,11 +449,14 @@ export default function App() {
 
   // 5. Automatic Standings Computation with Multi-Criteria Tie-Breakers
   const standingsByGroup = useMemo(() => {
-    const currentSport = sports.find((s) => s.id === config.activeSportId) || sports[0];
+    const isAllSports = config.activeSportId === 'ALL';
+    const currentSport = isAllSports
+      ? undefined
+      : sports.find((s) => s.id === config.activeSportId) || sports[0];
     const ptsWin = currentSport?.ptsWin ?? 3;
     const ptsDraw = currentSport?.ptsDraw ?? 1;
     const ptsLoss = currentSport?.ptsLoss ?? 0;
-    const isFootball = config.activeSportId === 'football';
+    const isFootball = !isAllSports && config.activeSportId === 'football';
     const maxSets = currentSport?.maxSets || 3;
     const setPointRules = getEffectiveSetPointRules(currentSport, config);
 
@@ -426,15 +475,9 @@ export default function App() {
 
     (config.customGroups || []).forEach(registerGroup);
     teams.forEach((t) => {
-      if (t.sportId && t.sportId !== config.activeSportId) return;
-      if (
-        config.activeCategoryId &&
-        config.activeCategoryId !== 'ALL' &&
-        t.categoryId &&
-        t.categoryId !== config.activeCategoryId
-      ) {
-        return;
-      }
+      if (!matchesTournamentScope(t.tournamentId, config.activeTournamentId)) return;
+      if (!matchesSportScope(t.sportId, config.activeSportId)) return;
+      if (!matchesCategoryScope(t.categoryId, t.gender, config.activeCategoryId, currentSport)) return;
       registerGroup(t.group);
     });
     const isMind = isMindSport(config.activeSportId, currentSport);
@@ -443,15 +486,9 @@ export default function App() {
     const effectivePtsLoss = isMind ? currentSport?.ptsLoss ?? 0 : ptsLoss;
 
     matches.forEach((m) => {
-      if (m.sportId && m.sportId !== config.activeSportId) return;
-      if (
-        config.activeCategoryId &&
-        config.activeCategoryId !== 'ALL' &&
-        m.categoryId &&
-        m.categoryId !== config.activeCategoryId
-      ) {
-        return;
-      }
+      if (!matchesTournamentScope(m.tournamentId, config.activeTournamentId)) return;
+      if (!matchesSportScope(m.sportId, config.activeSportId)) return;
+      if (!matchesCategoryScope(m.categoryId, undefined, config.activeCategoryId, currentSport)) return;
       if (m.groupName) {
         registerGroup(m.groupName);
       } else if (isMindSport(m.sportId || config.activeSportId, currentSport)) {
@@ -487,13 +524,9 @@ export default function App() {
 
       const groupTeams = teams.filter((t) => {
         if (!isUnifiedChessGroup && (t.group || '').trim().toLowerCase() !== normGrp) return false;
-        if (t.sportId && t.sportId !== config.activeSportId) return false;
-        if (
-          config.activeCategoryId &&
-          config.activeCategoryId !== 'ALL' &&
-          t.categoryId &&
-          t.categoryId !== config.activeCategoryId
-        ) {
+        if (!matchesTournamentScope(t.tournamentId, config.activeTournamentId)) return false;
+        if (!matchesSportScope(t.sportId, config.activeSportId)) return false;
+        if (!matchesCategoryScope(t.categoryId, t.gender, config.activeCategoryId, currentSport)) {
           return false;
         }
         return true;
@@ -562,13 +595,9 @@ export default function App() {
           ? 'bảng tổng sắp (hệ thụy sĩ)'
           : (m.stage || '').trim().toLowerCase();
         if (matchGroupBucket !== normGrp) return false;
-        if (m.sportId && m.sportId !== config.activeSportId) return false;
-        if (
-          config.activeCategoryId &&
-          config.activeCategoryId !== 'ALL' &&
-          m.categoryId &&
-          m.categoryId !== config.activeCategoryId
-        ) {
+        if (!matchesTournamentScope(m.tournamentId, config.activeTournamentId)) return false;
+        if (!matchesSportScope(m.sportId, config.activeSportId)) return false;
+        if (!matchesCategoryScope(m.categoryId, undefined, config.activeCategoryId, currentSport)) {
           return false;
         }
         const scored = hasMatchScore(m);
@@ -940,6 +969,11 @@ export default function App() {
       }
 
       const { authorName, nowFormatted } = getAuthorStamp();
+      const { tournamentId: targetTourId, tournamentName: targetTourName } = resolveTargetTournament();
+      const effectiveSportId =
+        config.activeSportId && config.activeSportId !== 'ALL'
+          ? config.activeSportId
+          : sports[0]?.id || 'volleyball';
       const newGeneratedMatches: Match[] = [];
       let matchCount = 1;
       const baseDate = startDate || new Date().toISOString().slice(0, 10);
@@ -960,8 +994,15 @@ export default function App() {
 
             newGeneratedMatches.push({
               id: 'M_' + Date.now() + '_' + matchCount,
-              sportId: config.activeSportId,
-              categoryId: config.activeCategoryId && config.activeCategoryId !== 'ALL' ? config.activeCategoryId : undefined,
+              tournamentId: grpTeams[i].tournamentId || targetTourId,
+              tournamentName: grpTeams[i].tournamentName || targetTourName,
+              sportId: grpTeams[i].sportId || effectiveSportId,
+              categoryId:
+                grpTeams[i].categoryId ||
+                (config.activeCategoryId && config.activeCategoryId !== 'ALL'
+                  ? config.activeCategoryId
+                  : undefined),
+              categoryName: grpTeams[i].categoryName,
               code: `Trận ${matchCount.toString().padStart(2, '0')}`,
               stage: grp,
               pitch: matchCount % 2 === 1 ? `Sân 1 (${venueLabel})` : `Sân 2 (${venueLabel})`,
@@ -1002,10 +1043,19 @@ export default function App() {
         return;
       }
 
-      setMatches(newGeneratedMatches);
-      syncAllMatchesToFirestore(newGeneratedMatches);
+      const preservedOtherMatches = matches.filter(
+        (m) =>
+          !matchesTournamentScope(m.tournamentId, config.activeTournamentId) ||
+          !matchesSportScope(m.sportId, config.activeSportId)
+      );
+      const mergedGeneratedMatches = [...preservedOtherMatches, ...newGeneratedMatches];
+      setMatches(mergedGeneratedMatches);
+      syncAllMatchesToFirestore(mergedGeneratedMatches);
       effectiveTeams.forEach((t) => syncTeamToFirestore(t));
-      broadcastTournamentUpdate('TOURNAMENT_STATE_UPDATE', { matches: newGeneratedMatches, teams: effectiveTeams });
+      broadcastTournamentUpdate('TOURNAMENT_STATE_UPDATE', {
+        matches: mergedGeneratedMatches,
+        teams: effectiveTeams,
+      });
 
       logAuditAction(
         'create',
@@ -1014,7 +1064,7 @@ export default function App() {
         `Tự động xếp lịch thi đấu vòng tròn ${newGeneratedMatches.length} trận cho ${sortedGroups.length} bảng/khối`
       );
     },
-    [teams, config, checkAuthOrPrompt, getAuthorStamp, logAuditAction]
+    [teams, matches, sports, config, checkAuthOrPrompt, getAuthorStamp, resolveTargetTournament, logAuditAction]
   );
 
   const handleApplyMatchesBatch = (
@@ -1025,8 +1075,11 @@ export default function App() {
     if (!checkAuthOrPrompt()) return;
 
     const { authorName, nowFormatted } = getAuthorStamp();
+    const { tournamentId: targetTourId, tournamentName: targetTourName } = resolveTargetTournament();
     const stampedMatches = newGeneratedMatches.map((m) => ({
       ...m,
+      tournamentId: m.tournamentId || m.home?.tournamentId || targetTourId,
+      tournamentName: m.tournamentName || m.home?.tournamentName || targetTourName,
       createdBy: m.createdBy || authorName,
       createdAt: m.createdAt || nowFormatted,
       lastUpdatedBy: authorName,
@@ -1037,7 +1090,12 @@ export default function App() {
     if (appendMode) {
       finalMatches = [...matches, ...stampedMatches];
     } else {
-      finalMatches = stampedMatches;
+      const otherScopeMatches = matches.filter(
+        (m) =>
+          !matchesTournamentScope(m.tournamentId, config.activeTournamentId) ||
+          !matchesSportScope(m.sportId, config.activeSportId)
+      );
+      finalMatches = [...otherScopeMatches, ...stampedMatches];
     }
 
     // Auto discover new groups and sync to config (skip round-numbered stages like "Ván 1")
@@ -1138,8 +1196,11 @@ export default function App() {
     if (!checkAuthOrPrompt()) return;
 
     const { authorName, nowFormatted } = getAuthorStamp();
+    const { tournamentId: targetTourId, tournamentName: targetTourName } = resolveTargetTournament();
     const stampedMatch: Match = {
       ...newM,
+      tournamentId: newM.tournamentId || newM.home?.tournamentId || targetTourId,
+      tournamentName: newM.tournamentName || newM.home?.tournamentName || targetTourName,
       createdBy: newM.createdBy || authorName,
       createdAt: newM.createdAt || nowFormatted,
       lastUpdatedBy: authorName,
@@ -1214,11 +1275,14 @@ export default function App() {
     if (!checkAuthOrPrompt()) return;
 
     const { authorName, nowFormatted } = getAuthorStamp();
+    const { tournamentId: targetTourId, tournamentName: targetTourName } = resolveTargetTournament();
 
     // 1. If any new teams were auto-discovered in the Excel schedule, register them with author stamp
     if (newTeamsToCreate && newTeamsToCreate.length > 0) {
       const stampedNewTeams = newTeamsToCreate.map((t) => ({
         ...t,
+        tournamentId: t.tournamentId || targetTourId,
+        tournamentName: t.tournamentName || targetTourName,
         createdBy: t.createdBy || authorName,
         createdAt: t.createdAt || nowFormatted,
         lastUpdatedBy: authorName,
@@ -1228,10 +1292,13 @@ export default function App() {
       setTeams((prev) => {
         const existingIds = new Set(prev.map((t) => t.id));
         const existingNameAndGroup = new Set(
-          prev.map((t) => `${t.name.trim().toLowerCase()}___${(t.group || '').trim().toLowerCase()}`)
+          prev.map(
+            (t) =>
+              `${t.tournamentId || DEFAULT_TOURNAMENT_ID}___${t.name.trim().toLowerCase()}___${(t.group || '').trim().toLowerCase()}`
+          )
         );
         const teamsToAdd = stampedNewTeams.filter((t) => {
-          const key = `${t.name.trim().toLowerCase()}___${(t.group || '').trim().toLowerCase()}`;
+          const key = `${t.tournamentId || DEFAULT_TOURNAMENT_ID}___${t.name.trim().toLowerCase()}___${(t.group || '').trim().toLowerCase()}`;
           if (existingIds.has(t.id) || existingNameAndGroup.has(key)) return false;
           existingIds.add(t.id);
           existingNameAndGroup.add(key);
@@ -1248,6 +1315,8 @@ export default function App() {
     // 2. Set matches with author stamp (replace or append)
     const stampedMatches = newMatches.map((m) => ({
       ...m,
+      tournamentId: m.tournamentId || m.home?.tournamentId || targetTourId,
+      tournamentName: m.tournamentName || m.home?.tournamentName || targetTourName,
       createdBy: m.createdBy || authorName,
       createdAt: m.createdAt || nowFormatted,
       lastUpdatedBy: authorName,
@@ -1272,11 +1341,13 @@ export default function App() {
     setMatches((prev) => {
       let finalMatches: Match[];
       if (replaceExisting) {
-        // Keep matches from other sports, replace matches of active sport
-        const otherSportsMatches = prev.filter(
-          (m) => m.sportId && m.sportId !== config.activeSportId
+        // Keep matches from other tournaments or other sports, replace matches of active scope
+        const preservedMatches = prev.filter(
+          (m) =>
+            !matchesTournamentScope(m.tournamentId, config.activeTournamentId) ||
+            !matchesSportScope(m.sportId, config.activeSportId)
         );
-        finalMatches = [...otherSportsMatches, ...stampedMatches];
+        finalMatches = [...preservedMatches, ...stampedMatches];
       } else {
         const existingIds = new Set(prev.map((m) => m.id));
         const uniqueNew = stampedMatches.filter((m) => !existingIds.has(m.id));
@@ -1312,8 +1383,18 @@ export default function App() {
 
     const { authorName, nowFormatted } = getAuthorStamp();
     const isExisting = athletes.some((a) => a.id === ath.id);
+    const linkedTeam = teams.find(
+      (t) =>
+        t.id === ath.teamId ||
+        (ath.teamName && t.name.toLowerCase() === ath.teamName.toLowerCase())
+    );
+    const { tournamentId: targetTourId, tournamentName: targetTourName } = resolveTargetTournament(
+      ath.tournamentId || linkedTeam?.tournamentId
+    );
     const stampedAthlete: Athlete = {
       ...ath,
+      tournamentId: targetTourId,
+      tournamentName: ath.tournamentName || linkedTeam?.tournamentName || targetTourName,
       createdBy: ath.createdBy || authorName,
       createdAt: ath.createdAt || nowFormatted,
       lastUpdatedBy: authorName,
@@ -1455,10 +1536,14 @@ export default function App() {
 
   const handleClearAllAthletes = async () => {
     if (!checkAuthOrPrompt()) return;
-    if (athletes.length === 0) return;
+    const targetAthletes = athletes.filter((a) =>
+      matchesTournamentScope(getEffectiveAthleteScope(a, teams).tournamentId, config.activeTournamentId)
+    );
+    if (targetAthletes.length === 0) return;
 
-    const oldIds = athletes.map((a) => a.id);
-    setAthletes([]);
+    const oldIds = targetAthletes.map((a) => a.id);
+    const oldIdSet = new Set(oldIds);
+    setAthletes((prev) => prev.filter((a) => !oldIdSet.has(a.id)));
     try {
       await deleteMultipleAthletesFromFirestore(oldIds);
     } catch (err) {
@@ -1469,15 +1554,15 @@ export default function App() {
     logAuditAction(
       'clear',
       'athlete',
-      `Toàn bộ ${oldIds.length} VĐV`,
-      `Đã làm sạch toàn bộ danh sách vận động viên khỏi hệ thống và CSDL đám mây`
+      `${oldIds.length} VĐV`,
+      `Đã làm sạch ${oldIds.length} vận động viên trong phạm vi giải đấu hiện tại`
     );
 
     const notif: NotificationItem = {
       id: 'N_' + Date.now(),
       type: 'system',
       title: 'Đã làm sạch dữ liệu vận động viên',
-      message: `Đã xóa sạch toàn bộ ${oldIds.length} vận động viên khỏi hệ thống và CSDL đám mây.`,
+      message: `Đã xóa sạch ${oldIds.length} vận động viên khỏi phạm vi hiện tại và CSDL đám mây.`,
       timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
       read: false,
     };
@@ -1486,14 +1571,25 @@ export default function App() {
 
   const handleClearAllTeams = async () => {
     if (!checkAuthOrPrompt()) return;
-    if (teams.length === 0) return;
+    const targetTeams = teams.filter((t) =>
+      matchesTournamentScope(t.tournamentId, config.activeTournamentId)
+    );
+    if (targetTeams.length === 0) return;
 
-    const teamIds = teams.map((t) => t.id);
-    const athleteIds = athletes.map((a) => a.id);
-    setTeams([]);
-    setAthletes([]);
+    const teamIds = targetTeams.map((t) => t.id);
+    const teamIdSet = new Set(teamIds);
+    const targetAthletes = athletes.filter(
+      (a) =>
+        teamIdSet.has(a.teamId) ||
+        matchesTournamentScope(getEffectiveAthleteScope(a, teams).tournamentId, config.activeTournamentId)
+    );
+    const athleteIds = targetAthletes.map((a) => a.id);
+    const athleteIdSet = new Set(athleteIds);
+
+    setTeams((prev) => prev.filter((t) => !teamIdSet.has(t.id)));
+    setAthletes((prev) => prev.filter((a) => !athleteIdSet.has(a.id)));
     try {
-      await deleteMultipleTeamsFromFirestore(teamIds, true, athletes);
+      await deleteMultipleTeamsFromFirestore(teamIds, true, targetAthletes);
       if (athleteIds.length > 0) {
         await deleteMultipleAthletesFromFirestore(athleteIds);
       }
@@ -1505,15 +1601,15 @@ export default function App() {
     logAuditAction(
       'clear',
       'team',
-      `Toàn bộ ${teamIds.length} đội`,
-      `Đã làm sạch toàn bộ danh sách đội bóng và các VĐV liên quan`
+      `${teamIds.length} đội`,
+      `Đã làm sạch ${teamIds.length} đội bóng và các VĐV liên quan trong giải đấu hiện tại`
     );
 
     const notif: NotificationItem = {
       id: 'N_' + Date.now(),
       type: 'system',
       title: 'Đã làm sạch dữ liệu đội bóng',
-      message: `Đã xóa sạch toàn bộ ${teamIds.length} đội bóng và các VĐV liên quan khỏi hệ thống và CSDL đám mây.`,
+      message: `Đã xóa sạch ${teamIds.length} đội bóng và các VĐV liên quan khỏi phạm vi hiện tại và CSDL đám mây.`,
       timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
       read: false,
     };
@@ -1524,13 +1620,14 @@ export default function App() {
     if (!checkAuthOrPrompt()) return;
 
     const targetMatches = matches.filter(
-      (m) => !m.sportId || m.sportId === config.activeSportId
+      (m) =>
+        matchesTournamentScope(m.tournamentId, config.activeTournamentId) &&
+        matchesSportScope(m.sportId, config.activeSportId)
     );
     if (targetMatches.length === 0) return;
     const targetIds = targetMatches.map((m) => m.id);
-    const remainingMatches = matches.filter(
-      (m) => m.sportId && m.sportId !== config.activeSportId
-    );
+    const targetIdSet = new Set(targetIds);
+    const remainingMatches = matches.filter((m) => !targetIdSet.has(m.id));
     setMatches(remainingMatches);
     try {
       await deleteMultipleMatchesFromFirestore(targetIds);
@@ -1542,15 +1639,15 @@ export default function App() {
     logAuditAction(
       'clear',
       'schedule',
-      `Toàn bộ ${targetIds.length} trận đấu`,
-      `Đã làm sạch toàn bộ lịch thi đấu của môn hiện tại`
+      `${targetIds.length} trận đấu`,
+      `Đã làm sạch ${targetIds.length} trận đấu trong phạm vi hiện tại`
     );
 
     const notif: NotificationItem = {
       id: 'N_' + Date.now(),
       type: 'system',
       title: 'Đã làm sạch lịch thi đấu',
-      message: `Đã xóa sạch toàn bộ ${targetIds.length} trận đấu của môn hiện tại khỏi lịch thi đấu.`,
+      message: `Đã xóa sạch ${targetIds.length} trận đấu của phạm vi hiện tại khỏi lịch thi đấu.`,
       timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
       read: false,
     };
@@ -1565,10 +1662,14 @@ export default function App() {
     if (incomingAthletes.length === 0) return;
 
     const { authorName, nowFormatted } = getAuthorStamp();
+    const { tournamentId: defaultTourId, tournamentName: defaultTourName } = resolveTargetTournament();
 
-    // 1. Identify any new teams or groups present in the incoming athletes
-    const existingTeamNames = new Set(teams.map((t) => t.name.toLowerCase()));
-    const existingTeamIds = new Set(teams.map((t) => t.id));
+    // 1. Identify any new teams or groups present in the incoming athletes (scoped to target tournament)
+    const scopedExistingTeams = teams.filter((t) =>
+      matchesTournamentScope(t.tournamentId, config.activeTournamentId)
+    );
+    const existingTeamNames = new Set(scopedExistingTeams.map((t) => t.name.toLowerCase()));
+    const existingTeamIds = new Set(scopedExistingTeams.map((t) => t.id));
     const newTeamsToCreate: Team[] = [];
     const discoveredGroups = new Set<string>();
 
@@ -1585,11 +1686,32 @@ export default function App() {
         }
         discoveredGroups.add(group);
 
+        const activeSpObj = sports.find(
+          (s) => s.id === (ath.sportId || config.activeSportId)
+        );
+        const resolvedCatId =
+          ath.categoryId ||
+          (config.activeCategoryId && config.activeCategoryId !== 'ALL'
+            ? config.activeCategoryId
+            : undefined);
+        const resolvedCatObj = activeSpObj?.categories?.find(
+          (c) => c.id === resolvedCatId || c.name === resolvedCatId
+        );
+
         newTeamsToCreate.push({
           id: ath.teamId || `T_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
           name: tName,
           group,
           gender: group.toLowerCase().includes('nữ') ? 'female' : 'male',
+          tournamentId: ath.tournamentId || defaultTourId,
+          tournamentName: ath.tournamentName || defaultTourName,
+          sportId:
+            ath.sportId ||
+            (config.activeSportId && config.activeSportId !== 'ALL'
+              ? config.activeSportId
+              : 'volleyball'),
+          categoryId: resolvedCatId,
+          categoryName: ath.categoryName || resolvedCatObj?.name,
           color: group.toLowerCase().includes('nữ') ? '#e11d48' : '#0284c7',
           coachName: 'Giáo viên phụ trách',
           contactPhone: '',
@@ -1615,25 +1737,50 @@ export default function App() {
       }
     }
 
-    // Stamp incoming athletes with author signature
-    const stampedIncomingAthletes = incomingAthletes.map((a) => ({
-      ...a,
-      createdBy: a.createdBy || authorName,
-      createdAt: a.createdAt || nowFormatted,
-      lastUpdatedBy: authorName,
-      lastUpdatedAt: nowFormatted,
-    }));
+    // Stamp incoming athletes with author signature & tournament/sport/category scope
+    const stampedIncomingAthletes = incomingAthletes.map((a) => {
+      const matchedTeam =
+        scopedExistingTeams.find(
+          (t) => t.id === a.teamId || t.name.toLowerCase() === (a.teamName || '').toLowerCase()
+        ) ||
+        newTeamsToCreate.find(
+          (t) => t.id === a.teamId || t.name.toLowerCase() === (a.teamName || '').toLowerCase()
+        );
+      return {
+        ...a,
+        tournamentId: a.tournamentId || matchedTeam?.tournamentId || defaultTourId,
+        tournamentName: a.tournamentName || matchedTeam?.tournamentName || defaultTourName,
+        sportId:
+          a.sportId ||
+          matchedTeam?.sportId ||
+          (config.activeSportId && config.activeSportId !== 'ALL' ? config.activeSportId : undefined),
+        categoryId:
+          a.categoryId ||
+          matchedTeam?.categoryId ||
+          (config.activeCategoryId && config.activeCategoryId !== 'ALL' ? config.activeCategoryId : undefined),
+        categoryName: a.categoryName || matchedTeam?.categoryName,
+        createdBy: a.createdBy || authorName,
+        createdAt: a.createdAt || nowFormatted,
+        lastUpdatedBy: authorName,
+        lastUpdatedAt: nowFormatted,
+      };
+    });
 
     // 2. Handle clean modes before saving incoming athletes
     let finalAthletes: Athlete[];
     if (cleanMode === 'all') {
-      const oldIds = athletes.map((a) => a.id);
+      const scopedAthletes = athletes.filter((a) =>
+        matchesTournamentScope(getEffectiveAthleteScope(a, teams).tournamentId, config.activeTournamentId)
+      );
+      const oldIds = scopedAthletes.map((a) => a.id);
+      const oldIdSet = new Set(oldIds);
       if (oldIds.length > 0) {
         deleteMultipleAthletesFromFirestore(oldIds).catch((err) =>
           console.error('Lỗi khi xóa VĐV cũ:', err)
         );
       }
-      finalAthletes = stampedIncomingAthletes;
+      const otherTourAthletes = athletes.filter((a) => !oldIdSet.has(a.id));
+      finalAthletes = [...otherTourAthletes, ...stampedIncomingAthletes];
     } else if (cleanMode === 'target_teams') {
       const importedTeamNames = new Set(
         stampedIncomingAthletes.map((a) => (a.teamName || '').trim().toLowerCase())
@@ -1642,8 +1789,9 @@ export default function App() {
 
       const athletesToDelete = athletes.filter(
         (a) =>
-          importedTeamIds.has(a.teamId) ||
-          importedTeamNames.has((a.teamName || '').trim().toLowerCase())
+          matchesTournamentScope(getEffectiveAthleteScope(a, teams).tournamentId, config.activeTournamentId) &&
+          (importedTeamIds.has(a.teamId) ||
+            importedTeamNames.has((a.teamName || '').trim().toLowerCase()))
       );
       const toDeleteIds = athletesToDelete.map((a) => a.id);
       if (toDeleteIds.length > 0) {
@@ -1700,8 +1848,13 @@ export default function App() {
 
     const { authorName, nowFormatted } = getAuthorStamp();
     const isExisting = teams.some((t) => t.id === team.id);
+    const { tournamentId: targetTourId, tournamentName: targetTourName } = resolveTargetTournament(
+      team.tournamentId
+    );
     const stampedTeam: Team = {
       ...team,
+      tournamentId: targetTourId,
+      tournamentName: team.tournamentName || targetTourName,
       createdBy: team.createdBy || authorName,
       createdAt: team.createdAt || nowFormatted,
       lastUpdatedBy: authorName,
@@ -1759,6 +1912,7 @@ export default function App() {
     if (incomingTeams.length === 0) return;
 
     const { authorName, nowFormatted } = getAuthorStamp();
+    const { tournamentId: defaultTourId, tournamentName: defaultTourName } = resolveTargetTournament();
 
     // 1. Update config if new groups discovered in Excel
     if (newGroupsToAdd && newGroupsToAdd.length > 0) {
@@ -1770,6 +1924,8 @@ export default function App() {
 
     const stampedTeams = incomingTeams.map((t) => ({
       ...t,
+      tournamentId: t.tournamentId || defaultTourId,
+      tournamentName: t.tournamentName || defaultTourName,
       createdBy: t.createdBy || authorName,
       createdAt: t.createdAt || nowFormatted,
       lastUpdatedBy: authorName,
@@ -1777,11 +1933,21 @@ export default function App() {
     }));
 
     if (cleanBeforeImport) {
-      // Wipe old teams and old athletes from Firestore
-      const oldTeamIds = teams.map((t) => t.id);
-      const oldAthleteIds = athletes.map((a) => a.id);
+      // Wipe old teams and old athletes in current tournament scope from Firestore
+      const scopedTeams = teams.filter((t) =>
+        matchesTournamentScope(t.tournamentId, config.activeTournamentId)
+      );
+      const oldTeamIds = scopedTeams.map((t) => t.id);
+      const oldTeamIdSet = new Set(oldTeamIds);
+      const scopedAthletes = athletes.filter(
+        (a) =>
+          oldTeamIdSet.has(a.teamId) ||
+          matchesTournamentScope(getEffectiveAthleteScope(a, teams).tournamentId, config.activeTournamentId)
+      );
+      const oldAthleteIds = scopedAthletes.map((a) => a.id);
+      const oldAthleteIdSet = new Set(oldAthleteIds);
       if (oldTeamIds.length > 0) {
-        deleteMultipleTeamsFromFirestore(oldTeamIds, true, athletes).catch((err) =>
+        deleteMultipleTeamsFromFirestore(oldTeamIds, true, scopedAthletes).catch((err) =>
           console.error('Lỗi khi xóa đội cũ:', err)
         );
       }
@@ -1790,17 +1956,19 @@ export default function App() {
           console.error('Lỗi khi xóa VĐV cũ:', err)
         );
       }
-      setAthletes([]);
-      setTeams(stampedTeams);
+      setAthletes((prev) => prev.filter((a) => !oldAthleteIdSet.has(a.id)));
+      setTeams((prev) => [...prev.filter((t) => !oldTeamIdSet.has(t.id)), ...stampedTeams]);
     } else {
-      // Merge teams into state
+      // Merge teams into state (considering tournamentId)
       setTeams((prev) => {
         const next = [...prev];
         stampedTeams.forEach((newT) => {
           const existingIdx = next.findIndex(
             (t) =>
               t.id === newT.id ||
-              (t.name.toLowerCase() === newT.name.toLowerCase() &&
+              ((t.tournamentId || DEFAULT_TOURNAMENT_ID) ===
+                (newT.tournamentId || DEFAULT_TOURNAMENT_ID) &&
+                t.name.toLowerCase() === newT.name.toLowerCase() &&
                 t.group === newT.group &&
                 (t.gender || 'male') === (newT.gender || 'male'))
           );
@@ -1968,10 +2136,146 @@ export default function App() {
     deleteUserFromFirestore(userId);
   };
 
+  // Handlers for Multi-Tournament Management
+  const handleSelectTournament = useCallback(
+    (tournamentId: string) => {
+      const target = tournaments.find((t) => t.id === tournamentId);
+      setConfig((prev) => {
+        const next: TournamentConfig = target
+          ? {
+              ...prev,
+              activeTournamentId: target.id,
+              tournamentName: target.name || prev.tournamentName,
+              year: target.year || prev.year,
+              schoolName: target.schoolName || prev.schoolName,
+              deptName: target.deptName || prev.deptName,
+              organizer: target.organizer || prev.organizer,
+              referee: target.referee || prev.referee,
+              secretary: target.secretary || prev.secretary,
+              customGroups:
+                target.customGroups && target.customGroups.length > 0
+                  ? target.customGroups
+                  : prev.customGroups,
+            }
+          : {
+              ...prev,
+              activeTournamentId: tournamentId,
+            };
+        syncConfigToFirestore(next);
+        broadcastTournamentUpdate('TOURNAMENT_STATE_UPDATE', { config: next });
+        return next;
+      });
+    },
+    [tournaments]
+  );
+
+  const handleSaveTournament = async (tour: Tournament) => {
+    if (!checkAuthOrPrompt()) return;
+    if (currentUser.role !== 'admin') {
+      alert('Chỉ Quản trị viên (Admin / Super Admin) mới có quyền quản lý giải đấu!');
+      return;
+    }
+    const existing = tournaments.find((t) => t.id === tour.id);
+    if (existing && !canManageTournament(currentUser, existing, users)) {
+      alert('Bạn chưa được Super Admin phân quyền quản lý giải đấu này!');
+      return;
+    }
+
+    const { authorName, nowFormatted } = getAuthorStamp();
+    const stampedTour: Tournament = {
+      ...tour,
+      createdBy: tour.createdBy || authorName,
+      createdAt: tour.createdAt || nowFormatted,
+      updatedAt: nowFormatted,
+    };
+
+    const nextList = existing
+      ? tournaments.map((t) => (t.id === stampedTour.id ? stampedTour : t))
+      : [...tournaments, stampedTour];
+    setTournaments(nextList);
+    syncTournamentToFirestore(stampedTour);
+
+    if (stampedTour.id === config.activeTournamentId) {
+      handleUpdateConfig((prev) => ({
+        ...prev,
+        tournamentName: stampedTour.name || prev.tournamentName,
+        year: stampedTour.year || prev.year,
+        schoolName: stampedTour.schoolName || prev.schoolName,
+        deptName: stampedTour.deptName || prev.deptName,
+        organizer: stampedTour.organizer || prev.organizer,
+        referee: stampedTour.referee || prev.referee,
+        secretary: stampedTour.secretary || prev.secretary,
+        customGroups:
+          stampedTour.customGroups && stampedTour.customGroups.length > 0
+            ? stampedTour.customGroups
+            : prev.customGroups,
+      }));
+    }
+
+    broadcastTournamentUpdate('TOURNAMENT_STATE_UPDATE', { tournaments: nextList });
+    logAuditAction(
+      existing ? 'update' : 'create',
+      'config',
+      stampedTour.name,
+      existing
+        ? `Cập nhật giải đấu "${stampedTour.name}" (${stampedTour.year})`
+        : `Tạo giải đấu mới "${stampedTour.name}" (${stampedTour.year})`
+    );
+  };
+
+  const handleDeleteTournament = async (tournamentId: string) => {
+    if (!checkAuthOrPrompt()) return;
+    if (currentUser.role !== 'admin') {
+      alert('Chỉ Quản trị viên (Admin / Super Admin) mới có quyền xóa giải đấu!');
+      return;
+    }
+    if (tournaments.length <= 1) {
+      alert('Phải giữ lại ít nhất 1 giải đấu trong hệ thống!');
+      return;
+    }
+    const target = tournaments.find((t) => t.id === tournamentId);
+    if (target && !canManageTournament(currentUser, target, users)) {
+      alert('Bạn chưa được Super Admin phân quyền xóa giải đấu này!');
+      return;
+    }
+
+    const nextList = tournaments.filter((t) => t.id !== tournamentId);
+    setTournaments(nextList);
+    try {
+      await deleteTournamentFromFirestore(tournamentId);
+    } catch (err) {
+      console.error('Error deleting tournament from Firestore:', err);
+    }
+
+    if (config.activeTournamentId === tournamentId && nextList[0]) {
+      const fallback = nextList[0];
+      handleUpdateConfig((prev) => ({
+        ...prev,
+        activeTournamentId: fallback.id,
+        tournamentName: fallback.name || prev.tournamentName,
+        year: fallback.year || prev.year,
+        schoolName: fallback.schoolName || prev.schoolName,
+        deptName: fallback.deptName || prev.deptName,
+        organizer: fallback.organizer || prev.organizer,
+        referee: fallback.referee || prev.referee,
+        secretary: fallback.secretary || prev.secretary,
+      }));
+    }
+
+    broadcastTournamentUpdate('TOURNAMENT_STATE_UPDATE', { tournaments: nextList });
+    logAuditAction(
+      'delete',
+      'config',
+      target?.name || tournamentId,
+      `Xóa giải đấu "${target?.name || tournamentId}" khỏi hệ thống`
+    );
+  };
+
   // Load a separate tournament from a *.json file
   const handleLoadTournamentFromFile = async (
     restored: {
       config?: TournamentConfig;
+      tournaments?: Tournament[];
       sports?: Sport[];
       teams?: Team[];
       athletes?: Athlete[];
@@ -1982,6 +2286,10 @@ export default function App() {
     fileName?: string
   ) => {
     const nextConfig = restored.config ? { ...config, ...restored.config } : config;
+    const nextTournaments = ensureTournamentsList(
+      restored.tournaments && restored.tournaments.length > 0 ? restored.tournaments : tournaments,
+      nextConfig
+    );
     const nextSports =
       restored.sports && restored.sports.length > 0 ? restored.sports : sports;
     const nextTeams = restored.teams || [];
@@ -1989,6 +2297,7 @@ export default function App() {
     const nextMatches = restored.matches || [];
 
     setConfig(nextConfig);
+    setTournaments(nextTournaments);
     setSports(nextSports);
     setTeams(nextTeams);
     setAthletes(nextAthletes);
@@ -1996,6 +2305,7 @@ export default function App() {
 
     broadcastTournamentUpdate('TOURNAMENT_STATE_UPDATE', {
       config: nextConfig,
+      tournaments: nextTournaments,
       sports: nextSports,
       teams: nextTeams,
       athletes: nextAthletes,
@@ -2005,6 +2315,7 @@ export default function App() {
     if (syncToFirestoreNow && canSyncFirestore) {
       await syncFullTournamentToFirestore({
         config: nextConfig,
+        tournaments: nextTournaments,
         sports: nextSports,
         teams: nextTeams,
         athletes: nextAthletes,
@@ -2027,6 +2338,7 @@ export default function App() {
     if (!canSyncFirestore) return;
     await syncFullTournamentToFirestore({
       config,
+      tournaments,
       sports,
       teams,
       athletes,
@@ -2070,6 +2382,15 @@ export default function App() {
         config={config}
         user={currentUser}
         sports={sports}
+        tournaments={tournaments}
+        onSelectTournament={handleSelectTournament}
+        onOpenTournamentManager={() => {
+          if (!currentUser || currentUser.role !== 'admin') {
+            setIsAuthOpen(true);
+            return;
+          }
+          setIsTournamentManagerOpen(true);
+        }}
         onSelectSport={(sportId) => {
           handleUpdateConfig((prev) => ({
             ...prev,
@@ -2113,6 +2434,7 @@ export default function App() {
         {activeTab === 'overview' && (
           <TabOverview
             config={config}
+            tournaments={tournaments}
             sports={sports}
             teams={teams}
             athletes={athletes}
@@ -2129,8 +2451,24 @@ export default function App() {
           <TabTeams
             teams={teams}
             athletes={athletes}
+            sports={sports}
+            tournaments={tournaments}
             config={config}
             user={currentUser}
+            onSelectTournament={handleSelectTournament}
+            onSelectSport={(sportId) => {
+              handleUpdateConfig((prev) => ({
+                ...prev,
+                activeSportId: sportId,
+                activeCategoryId: 'ALL',
+              }));
+            }}
+            onSelectCategory={(catId) => {
+              handleUpdateConfig((prev) => ({
+                ...prev,
+                activeCategoryId: catId,
+              }));
+            }}
             onOpenLogin={() => setIsAuthOpen(true)}
             onSaveTeam={handleSaveTeam}
             onImportMultipleTeams={handleImportMultipleTeams}
@@ -2150,12 +2488,26 @@ export default function App() {
             }}
             onOpenAthleteExcelImport={handleOpenAthleteExcelImport}
             onAddAthleteForTeam={(team) => {
+              const { tournamentId: teamTourId, tournamentName: teamTourName } = resolveTargetTournament(
+                team.tournamentId
+              );
               setEditingAthlete({
                 id: '',
                 name: '',
                 teamId: team.id,
                 teamName: team.name,
                 group: team.group,
+                tournamentId: teamTourId,
+                tournamentName: team.tournamentName || teamTourName,
+                sportId:
+                  team.sportId ||
+                  (config.activeSportId !== 'ALL' ? config.activeSportId : sports[0]?.id || 'volleyball'),
+                categoryId:
+                  team.categoryId ||
+                  (config.activeCategoryId && config.activeCategoryId !== 'ALL'
+                    ? config.activeCategoryId
+                    : undefined),
+                categoryName: team.categoryName,
                 jerseyNumber: 10,
                 position: 'Tiền đạo / Chủ công',
                 dateOfBirth: '2010-01-01',
@@ -2177,9 +2529,25 @@ export default function App() {
           <TabAthletes
             athletes={athletes}
             teams={teams}
+            sports={sports}
+            tournaments={tournaments}
             config={config}
             user={currentUser}
             initialTeamFilter={athleteTeamFilter}
+            onSelectTournament={handleSelectTournament}
+            onSelectSport={(sportId) => {
+              handleUpdateConfig((prev) => ({
+                ...prev,
+                activeSportId: sportId,
+                activeCategoryId: 'ALL',
+              }));
+            }}
+            onSelectCategory={(catId) => {
+              handleUpdateConfig((prev) => ({
+                ...prev,
+                activeCategoryId: catId,
+              }));
+            }}
             onNavigateToTeams={() => setActiveTab('teams')}
             onOpenLogin={() => setIsAuthOpen(true)}
             onOpenAthleteExcelImport={handleOpenAthleteExcelImport}
@@ -2197,12 +2565,26 @@ export default function App() {
             onApproveMultipleAthletes={handleApproveMultipleAthletes}
             onImportMultipleAthletes={handleImportMultipleAthletes}
             onAddAthleteForTeam={(team) => {
+              const { tournamentId: teamTourId, tournamentName: teamTourName } = resolveTargetTournament(
+                team.tournamentId
+              );
               setEditingAthlete({
                 id: '',
                 name: '',
                 teamId: team.id,
                 teamName: team.name,
                 group: team.group,
+                tournamentId: teamTourId,
+                tournamentName: team.tournamentName || teamTourName,
+                sportId:
+                  team.sportId ||
+                  (config.activeSportId !== 'ALL' ? config.activeSportId : sports[0]?.id || 'volleyball'),
+                categoryId:
+                  team.categoryId ||
+                  (config.activeCategoryId && config.activeCategoryId !== 'ALL'
+                    ? config.activeCategoryId
+                    : undefined),
+                categoryName: team.categoryName,
                 jerseyNumber: 10,
                 position: 'Tiền đạo / Chủ công',
                 dateOfBirth: '2010-01-01',
@@ -2227,6 +2609,7 @@ export default function App() {
               teams={teams}
               athletes={athletes}
               sports={sports}
+              tournaments={tournaments}
               config={config}
               user={currentUser}
               standingsByGroup={standingsByGroup}
@@ -2311,6 +2694,8 @@ export default function App() {
         {activeTab === 'reports' && (
           <TabReports
             config={config}
+            tournaments={tournaments}
+            sports={sports}
             teams={teams}
             athletes={athletes}
             matches={matches}
@@ -2319,6 +2704,7 @@ export default function App() {
             onRestoreState={(restored) => {
               const res = restored as {
                 config?: TournamentConfig;
+                tournaments?: Tournament[];
                 teams?: Team[];
                 athletes?: Athlete[];
                 matches?: Match[];
@@ -2326,6 +2712,10 @@ export default function App() {
               if (res.config) {
                 setConfig(res.config);
                 syncConfigToFirestore(res.config);
+              }
+              if (res.tournaments && res.tournaments.length > 0) {
+                setTournaments(res.tournaments);
+                res.tournaments.forEach((tr) => syncTournamentToFirestore(tr));
               }
               if (res.teams) {
                 setTeams(res.teams);
@@ -2346,10 +2736,13 @@ export default function App() {
         {activeTab === 'settings' && (
           <TabSettings
             config={config}
+            tournaments={tournaments}
             sports={sports}
             users={users}
             currentUser={currentUser}
             onUpdateConfig={handleUpdateConfig}
+            onSelectTournament={handleSelectTournament}
+            onOpenTournamentManager={() => setIsTournamentManagerOpen(true)}
             onOpenAddSport={() => {
               setEditingSport(null);
               setIsSportModalOpen(true);
@@ -2403,6 +2796,9 @@ export default function App() {
       <AthleteModal
         athlete={editingAthlete}
         teams={teams}
+        sports={sports}
+        tournaments={tournaments}
+        config={config}
         user={currentUser}
         isOpen={isAthleteModalOpen}
         onClose={() => setIsAthleteModalOpen(false)}
@@ -2422,6 +2818,7 @@ export default function App() {
       <MatchEditModal
         match={editingMatch}
         teams={teams}
+        tournaments={tournaments}
         config={config}
         isOpen={isMatchEditModalOpen}
         onClose={() => setIsMatchEditModalOpen(false)}
@@ -2442,6 +2839,8 @@ export default function App() {
         isOpen={isReportsModalOpen}
         onClose={() => setIsReportsModalOpen(false)}
         config={config}
+        tournaments={tournaments}
+        sports={sports}
         teams={teams}
         athletes={athletes}
         matches={matches}
@@ -2449,6 +2848,7 @@ export default function App() {
         onRestoreState={(restored) => {
           const res = restored as {
             config?: TournamentConfig;
+            tournaments?: Tournament[];
             teams?: Team[];
             athletes?: Athlete[];
             matches?: Match[];
@@ -2456,6 +2856,10 @@ export default function App() {
           if (res.config) {
             setConfig(res.config);
             syncConfigToFirestore(res.config);
+          }
+          if (res.tournaments && res.tournaments.length > 0) {
+            setTournaments(res.tournaments);
+            res.tournaments.forEach((tr) => syncTournamentToFirestore(tr));
           }
           if (res.teams) {
             setTeams(res.teams);
@@ -2477,8 +2881,15 @@ export default function App() {
         isOpen={isAthleteExcelImportOpen}
         onClose={() => setIsAthleteExcelImportOpen(false)}
         teams={teams}
+        sports={sports}
+        tournaments={tournaments}
+        config={config}
         initialTeamFilter={athleteExcelImportTeam}
-        existingAthletesCount={athletes.length}
+        existingAthletesCount={
+          athletes.filter((a) =>
+            matchesTournamentScope(getEffectiveAthleteScope(a, teams).tournamentId, config.activeTournamentId)
+          ).length
+        }
         user={currentUser}
         onOpenLogin={() => setIsAuthOpen(true)}
         onConfirmImport={handleImportMultipleAthletes}
@@ -2490,9 +2901,16 @@ export default function App() {
         isOpen={isMatchExcelImportOpen}
         onClose={() => setIsMatchExcelImportOpen(false)}
         config={config}
+        tournaments={tournaments}
         sports={sports}
         existingTeams={teams}
-        existingMatchesCount={matches.filter((m) => !m.sportId || m.sportId === config.activeSportId).length}
+        existingMatchesCount={
+          matches.filter(
+            (m) =>
+              matchesTournamentScope(m.tournamentId, config.activeTournamentId) &&
+              matchesSportScope(m.sportId, config.activeSportId)
+          ).length
+        }
         onImportMatches={handleImportMatchesFromExcel}
         onClearAllMatches={handleClearAllMatches}
       />
@@ -2516,6 +2934,7 @@ export default function App() {
         initialMode={tournamentFileModal.mode}
         onClose={() => setTournamentFileModal((prev) => ({ ...prev, open: false }))}
         config={config}
+        tournaments={tournaments}
         sports={sports}
         teams={teams}
         athletes={athletes}
@@ -2529,6 +2948,22 @@ export default function App() {
           setTournamentFileModal((prev) => ({ ...prev, open: false }));
           setIsAuthOpen(true);
         }}
+      />
+
+      {/* 12. Multi-Tournament CRUD & Role Assignment Modal */}
+      <TournamentManagerModal
+        isOpen={isTournamentManagerOpen}
+        onClose={() => setIsTournamentManagerOpen(false)}
+        config={config}
+        tournaments={tournaments}
+        teams={teams}
+        athletes={athletes}
+        matches={matches}
+        users={users}
+        currentUser={currentUser}
+        onSelectTournament={handleSelectTournament}
+        onSaveTournament={handleSaveTournament}
+        onDeleteTournament={handleDeleteTournament}
       />
     </div>
   );

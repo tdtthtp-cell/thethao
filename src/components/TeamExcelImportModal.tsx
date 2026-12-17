@@ -15,7 +15,8 @@ import {
   Lock,
   LogIn,
 } from 'lucide-react';
-import { Team, TeamGender, TournamentConfig, UserProfile } from '../types';
+import { Sport, Team, TeamGender, Tournament, TournamentConfig, UserProfile } from '../types';
+import { DEFAULT_TOURNAMENT_ID } from '../services/initialData';
 import {
   downloadTeamImportTemplateExcel,
   parseTeamsFromExcel,
@@ -27,6 +28,8 @@ interface TeamExcelImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   config: TournamentConfig;
+  tournaments?: Tournament[];
+  sports?: Sport[];
   existingTeams: Team[];
   existingTeamsCount?: number;
   user?: UserProfile;
@@ -39,6 +42,8 @@ export const TeamExcelImportModal: React.FC<TeamExcelImportModalProps> = ({
   isOpen,
   onClose,
   config,
+  tournaments = [],
+  sports = [],
   existingTeams,
   existingTeamsCount,
   user,
@@ -56,10 +61,33 @@ export const TeamExcelImportModal: React.FC<TeamExcelImportModalProps> = ({
   const [genderFilter, setGenderFilter] = useState<'ALL' | TeamGender>('ALL');
   const [groupFilter, setGroupFilter] = useState('ALL');
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(new Set());
+  const defaultTourId =
+    config.activeTournamentId && config.activeTournamentId !== 'ALL'
+      ? config.activeTournamentId
+      : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID;
+  const [importTournamentId, setImportTournamentId] = useState<string>(defaultTourId);
+  const [importSportId, setImportSportId] = useState<string>(
+    config.activeSportId && config.activeSportId !== 'ALL' ? config.activeSportId : 'volleyball'
+  );
+  const [importCategoryId, setImportCategoryId] = useState<string>(config.activeCategoryId || 'ALL');
 
   // Clean data option: clean all existing teams and athletes before importing fresh teams
   const [cleanBeforeImport, setCleanBeforeImport] = useState(false);
   const [showConfirmWipeModal, setShowConfirmWipeModal] = useState(false);
+
+  React.useEffect(() => {
+    if (isOpen) {
+      setImportTournamentId(
+        config.activeTournamentId && config.activeTournamentId !== 'ALL'
+          ? config.activeTournamentId
+          : tournaments[0]?.id || DEFAULT_TOURNAMENT_ID
+      );
+      setImportSportId(
+        config.activeSportId && config.activeSportId !== 'ALL' ? config.activeSportId : 'volleyball'
+      );
+      setImportCategoryId(config.activeCategoryId || 'ALL');
+    }
+  }, [isOpen, config.activeTournamentId, config.activeSportId, config.activeCategoryId, tournaments]);
 
   const effectiveTeamsCount = existingTeamsCount !== undefined ? existingTeamsCount : existingTeams.length;
   const isLoggedIn = Boolean(user && user.role && user.role !== 'viewer');
@@ -163,8 +191,17 @@ export const TeamExcelImportModal: React.FC<TeamExcelImportModalProps> = ({
       return;
     }
 
+    const chosenTournament = tournaments.find((t) => t.id === importTournamentId);
+    const chosenSport = sports.find((s) => s.id === importSportId);
+    const chosenCat = chosenSport?.categories?.find((c) => c.id === importCategoryId);
+
     const finalTeams: Team[] = teamsToImport.map((t) => ({
       id: t.id,
+      tournamentId: importTournamentId || DEFAULT_TOURNAMENT_ID,
+      tournamentName: chosenTournament?.name || config.tournamentName,
+      sportId: importSportId || (config.activeSportId !== 'ALL' ? config.activeSportId : 'volleyball'),
+      categoryId: importCategoryId && importCategoryId !== 'ALL' ? importCategoryId : undefined,
+      categoryName: chosenCat?.name || undefined,
       name: t.name,
       group: t.group,
       gender: t.gender,
@@ -273,6 +310,66 @@ export const TeamExcelImportModal: React.FC<TeamExcelImportModalProps> = ({
               <span>Tải File Mẫu (.xlsx)</span>
             </button>
           </div>
+
+          {/* Target Tournament, Sport & Category Assignment */}
+          {(tournaments.length > 0 || sports.length > 0) && (
+            <div className="p-3.5 bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              {tournaments.length > 0 && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                    Gán vào Giải đấu:
+                  </label>
+                  <select
+                    value={importTournamentId}
+                    onChange={(e) => setImportTournamentId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold outline-none"
+                  >
+                    {tournaments.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.year})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  Gán vào Môn thi đấu:
+                </label>
+                <select
+                  value={importSportId}
+                  onChange={(e) => {
+                    setImportSportId(e.target.value);
+                    setImportCategoryId('ALL');
+                  }}
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold outline-none"
+                >
+                  {sports.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  Gán vào Nội dung thi đấu:
+                </label>
+                <select
+                  value={importCategoryId}
+                  onChange={(e) => setImportCategoryId(e.target.value)}
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold outline-none"
+                >
+                  <option value="ALL">Chung (Tất cả nội dung)</option>
+                  {(sports.find((s) => s.id === importSportId)?.categories || []).map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
 
           {/* Chế độ làm sạch dữ liệu đội bóng cũ để nhập mới */}
           <div className="p-4 bg-amber-50/80 dark:bg-amber-950/40 rounded-2xl border border-amber-200/90 dark:border-amber-800/80 space-y-2.5">

@@ -6,6 +6,11 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    // Tournaments collection (Multi-tournament system)
+    match /tournaments/{document=**} {
+      allow read, write: if true;
+    }
+
     // Sports documents
     match /sports/{document=**} {
       allow read, write: if true;

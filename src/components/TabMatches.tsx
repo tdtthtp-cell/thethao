@@ -30,12 +30,19 @@ import {
   Square,
   LogIn,
 } from 'lucide-react';
-import { Athlete, Match, Sport, StandingItem, Team, TournamentConfig, UserProfile } from '../types';
+import { Athlete, Match, Sport, StandingItem, Team, Tournament, TournamentConfig, UserProfile } from '../types';
 import { playRefereeWhistle, playScoreChime } from '../services/sound';
 import { sendSmartNotification } from '../services/notifications';
 import { exportMatchMinutesToWord, exportScheduleToWord } from '../services/export';
 import { downloadMatchScheduleImportTemplateExcel } from '../services/matchImport';
-import { getMindSportSideLabels, isMindSport } from '../services/initialData';
+import {
+  DEFAULT_TOURNAMENT_ID,
+  getMindSportSideLabels,
+  isMindSport,
+  matchesCategoryScope,
+  matchesSportScope,
+  matchesTournamentScope,
+} from '../services/initialData';
 import { isByeTeam } from '../services/chessScheduler';
 import { ScheduleGeneratorModal } from './ScheduleGeneratorModal';
 import { MatchReorderModal } from './MatchReorderModal';
@@ -45,6 +52,7 @@ interface TabMatchesProps {
   teams: Team[];
   athletes?: Athlete[];
   sports: Sport[];
+  tournaments?: Tournament[];
   config: TournamentConfig;
   user: UserProfile;
   standingsByGroup?: Record<string, StandingItem[]>;
@@ -67,6 +75,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
   teams,
   athletes = [],
   sports,
+  tournaments = [],
   config,
   user,
   standingsByGroup = {},
@@ -99,40 +108,66 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
   const [isConfirmBulkDeleteModalOpen, setIsConfirmBulkDeleteModalOpen] = useState(false);
   const [isConfirmDeleteAllModalOpen, setIsConfirmDeleteAllModalOpen] = useState(false);
 
+  const isAllSports = config.activeSportId === 'ALL';
+  const currentSport = isAllSports
+    ? undefined
+    : sports.find((s) => s.id === config.activeSportId) || sports[0];
+  const isFootball = currentSport?.code === 'FOOTBALL' || config.activeSportId === 'football';
+  const isChessOrXiangqi = isMindSport(config.activeSportId, currentSport);
+  const chessSideLabels = getMindSportSideLabels(config.activeSportId, currentSport);
+  const maxSets = currentSport?.maxSets || 3;
+
+  const activeTournament = useMemo(
+    () => tournaments.find((t) => t.id === config.activeTournamentId),
+    [tournaments, config.activeTournamentId]
+  );
+
+  const scopedTeams = useMemo(() => {
+    return teams.filter(
+      (t) =>
+        matchesTournamentScope(t.tournamentId, config.activeTournamentId) &&
+        matchesSportScope(t.sportId, config.activeSportId) &&
+        matchesCategoryScope(t.categoryId, t.gender, config.activeCategoryId, currentSport)
+    );
+  }, [teams, config.activeTournamentId, config.activeSportId, config.activeCategoryId, currentSport]);
+
+  const scopedMatches = useMemo(() => {
+    return matches.filter(
+      (m) =>
+        matchesTournamentScope(m.tournamentId, config.activeTournamentId) &&
+        matchesSportScope(m.sportId, config.activeSportId) &&
+        matchesCategoryScope(m.categoryId, undefined, config.activeCategoryId, currentSport)
+    );
+  }, [matches, config.activeTournamentId, config.activeSportId, config.activeCategoryId, currentSport]);
+
   const allAvailableGroups = useMemo(() => {
     const set = new Set<string>();
     (config.customGroups || []).forEach((g) => {
       if (g && g.trim()) set.add(g.trim());
     });
-    teams.forEach((t) => {
+    scopedTeams.forEach((t) => {
       if (t.group && t.group.trim()) set.add(t.group.trim());
     });
-    matches.forEach((m) => {
+    scopedMatches.forEach((m) => {
       if (m.stage && m.stage.trim()) set.add(m.stage.trim());
     });
     return Array.from(set);
-  }, [config.customGroups, teams, matches]);
+  }, [config.customGroups, scopedTeams, scopedMatches]);
 
   const extraStages = useMemo(() => {
     const groupSet = new Set(allAvailableGroups);
     const set = new Set<string>();
-    matches.forEach((m) => {
+    scopedMatches.forEach((m) => {
       if (m.stage && !groupSet.has(m.stage)) {
         set.add(m.stage);
       }
     });
     return Array.from(set);
-  }, [matches, allAvailableGroups]);
+  }, [scopedMatches, allAvailableGroups]);
 
   const canScore = user.role === 'admin' || user.role === 'referee' || user.role === 'secretary';
   const isAdmin = user.role === 'admin';
   const canManageSchedule = isAdmin || user.role === 'referee' || user.role === 'secretary';
-
-  const currentSport = sports.find((s) => s.id === config.activeSportId) || sports[0];
-  const isFootball = currentSport?.code === 'FOOTBALL' || config.activeSportId === 'football';
-  const isChessOrXiangqi = isMindSport(config.activeSportId, currentSport);
-  const chessSideLabels = getMindSportSideLabels(config.activeSportId, currentSport);
-  const maxSets = currentSport?.maxSets || 3;
 
   // Timer interval for live matches
   useEffect(() => {
@@ -175,16 +210,8 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
     return true;
   };
 
-  const filteredMatches = matches.filter((m) => {
-    // 1. Sport filter
-    if (m.sportId && m.sportId !== config.activeSportId) return false;
-
-    // 2. Category filter
-    if (config.activeCategoryId && config.activeCategoryId !== 'ALL') {
-      if (m.categoryId && m.categoryId !== config.activeCategoryId) return false;
-    }
-
-    // 3. Stage & Status filter
+  const filteredMatches = scopedMatches.filter((m) => {
+    // Stage & Status filter
     const matchGrp = filterGroup === 'ALL' || m.stage === filterGroup;
     const matchStat = filterStatus === 'ALL' || m.status === filterStatus;
     return matchGrp && matchStat;
@@ -230,8 +257,12 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
   };
 
   const handleExecuteDeleteAll = () => {
-    const allMatchesInSport = matches.filter((m) => !m.sportId || m.sportId === config.activeSportId);
-    const ids = allMatchesInSport.map((m) => m.id);
+    const allMatchesInScope = matches.filter(
+      (m) =>
+        matchesTournamentScope(m.tournamentId, config.activeTournamentId) &&
+        matchesSportScope(m.sportId, config.activeSportId)
+    );
+    const ids = allMatchesInScope.map((m) => m.id);
     if (ids.length === 0) return;
     if (onDeleteMultipleMatches) {
       onDeleteMultipleMatches(ids);
@@ -240,10 +271,10 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
     }
     setSelectedMatchIds([]);
     setIsConfirmDeleteAllModalOpen(false);
-    setScheduleNotice(`Đã xóa toàn bộ ${ids.length} trận đấu của môn ${currentSport.name}!`);
+    setScheduleNotice(`Đã xóa toàn bộ ${ids.length} trận đấu của môn ${currentSport?.name || 'Tất cả các môn'}!`);
   };
 
-  const activeMatch = matches.find((m) => m.id === activeScoringMatchId) || filteredMatches[0] || matches[0];
+  const activeMatch = matches.find((m) => m.id === activeScoringMatchId) || filteredMatches[0] || scopedMatches[0];
   const canManageActiveMatch = activeMatch ? canManageMatch(activeMatch) : false;
 
   const handleScoreChange = (
@@ -455,23 +486,34 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
   };
 
   const handleAddNewManualMatch = () => {
-    if (teams.length < 2) {
+    const candidateTeams = scopedTeams.length >= 2 ? scopedTeams : teams;
+    if (candidateTeams.length < 2) {
       alert('Chưa có đủ danh sách đội thi đấu (cần ít nhất 2 đội). Ban tổ chức vui lòng thêm danh sách các lớp/đội (10A1, 10A2...) tại mục "Danh Sách Đội" trước khi tạo trận đấu!');
       onNavigateTab?.('teams');
       return;
     }
 
-    const homeTeam: Team = teams[0];
-    const awayTeam: Team = teams[1];
+    const homeTeam: Team = candidateTeams[0];
+    const awayTeam: Team = candidateTeams[1];
     const activeCategory = currentSport?.categories?.find((c) => c.id === config.activeCategoryId);
+    const targetTourId =
+      config.activeTournamentId && config.activeTournamentId !== 'ALL'
+        ? config.activeTournamentId
+        : homeTeam.tournamentId || tournaments[0]?.id || DEFAULT_TOURNAMENT_ID;
+    const targetTourName =
+      tournaments.find((t) => t.id === targetTourId)?.name ||
+      homeTeam.tournamentName ||
+      config.tournamentName;
 
     const newM: Match = {
       id: 'M_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-      sportId: config.activeSportId,
+      tournamentId: targetTourId,
+      tournamentName: targetTourName,
+      sportId: !isAllSports ? config.activeSportId : homeTeam.sportId || sports[0]?.id || 'volleyball',
       categoryId: config.activeCategoryId && config.activeCategoryId !== 'ALL' ? config.activeCategoryId : undefined,
       categoryName: activeCategory?.name,
-      code: `Trận ${(matches.length + 1).toString().padStart(2, '0')}`,
-      stage: config.customGroups[0] || 'Khối 10',
+      code: `Trận ${(scopedMatches.length + 1).toString().padStart(2, '0')}`,
+      stage: homeTeam.group || config.customGroups[0] || 'Khối 10',
       pitch: 'Sân 1',
       date: new Date().toISOString().slice(0, 10),
       time: '08:30',
@@ -515,9 +557,10 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
             </h2>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Đang quản lý: <strong className="text-sky-600 dark:text-sky-400">{currentSport?.name || 'Bóng chuyền'}</strong>
-            {config.activeCategoryId && config.activeCategoryId !== 'ALL' && (
-              <span> · Nội dung: <strong className="text-purple-600 dark:text-purple-400">{currentSport?.categories?.find(c => c.id === config.activeCategoryId)?.name || config.activeCategoryId}</strong></span>
+            Giải: <strong className="text-emerald-600 dark:text-emerald-400">{activeTournament?.name || (config.activeTournamentId === 'ALL' ? 'Tất cả giải đấu' : config.tournamentName)}</strong>
+            {' · '}Môn: <strong className="text-sky-600 dark:text-sky-400">{currentSport?.name || 'Tất cả các môn'}</strong>
+            {config.activeCategoryId && config.activeCategoryId !== 'ALL' && currentSport && (
+              <span> · Nội dung: <strong className="text-purple-600 dark:text-purple-400">{currentSport.categories?.find((c) => c.id === config.activeCategoryId)?.name || config.activeCategoryId}</strong></span>
             )}
             {' '}({isChessOrXiangqi ? 'Ván cờ' : `${maxSets} set`} · {config.year || new Date().getFullYear()})
           </p>
@@ -571,7 +614,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
               {/* Download Excel Template */}
               <button
                 type="button"
-                onClick={() => downloadMatchScheduleImportTemplateExcel(sports, config, teams)}
+                onClick={() => downloadMatchScheduleImportTemplateExcel(sports, config, scopedTeams.length > 0 ? scopedTeams : teams)}
                 className="px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700 shadow-2xs"
                 title="Tải tệp mẫu Excel lịch thi đấu chuẩn (.xlsx)"
               >
@@ -594,7 +637,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
           {/* Export Schedule to Word (.doc) */}
           <button
             type="button"
-            onClick={() => exportScheduleToWord(config, matches, filterGroup)}
+            onClick={() => exportScheduleToWord(config, scopedMatches, filterGroup)}
             className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
             title="Xuất toàn bộ lịch thi đấu ra tệp Microsoft Word (.doc)"
           >
@@ -1023,11 +1066,11 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
             onChange={(e) => setFilterGroup(e.target.value)}
             className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-semibold"
           >
-            <option value="ALL">👉 Tất cả bảng & vòng đấu ({matches.length} trận)</option>
+            <option value="ALL">👉 Tất cả bảng & vòng đấu ({scopedMatches.length} trận)</option>
             <optgroup label="Vòng Bảng / Khối">
               {allAvailableGroups.map((g) => (
                 <option key={g} value={g}>
-                  {g} ({matches.filter((m) => m.stage === g).length} trận)
+                  {g} ({scopedMatches.filter((m) => m.stage === g).length} trận)
                 </option>
               ))}
             </optgroup>
@@ -1035,7 +1078,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
               <optgroup label="Vòng Loại Trực Tiếp / Vòng Sau">
                 {extraStages.map((s: string) => (
                   <option key={s} value={s}>
-                    {s} ({matches.filter((m: Match) => m.stage === s).length} trận)
+                    {s} ({scopedMatches.filter((m: Match) => m.stage === s).length} trận)
                   </option>
                 ))}
               </optgroup>
@@ -1130,14 +1173,14 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                 </button>
               )}
 
-              {teams.length < 2 && onNavigateTab && (
+              {scopedTeams.length < 2 && onNavigateTab && (
                 <button
                   type="button"
                   onClick={() => onNavigateTab('teams')}
                   className="px-4 py-2.5 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
                 >
                   <Users className="w-4 h-4" />
-                  <span>Đăng Ký Đội / VĐV Trước ({teams.length} đội)</span>
+                  <span>Đăng Ký Đội / VĐV Trước ({scopedTeams.length} đội)</span>
                 </button>
               )}
             </div>
@@ -1425,6 +1468,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
         teams={teams}
         athletes={athletes}
         matches={matches}
+        tournaments={tournaments}
         config={config}
         sports={sports}
         standingsByGroup={standingsByGroup}
@@ -1980,10 +2024,10 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
 
             <div className="text-center space-y-1">
               <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                Xóa TOÀN BỘ lịch thi đấu môn {currentSport.name}?
+                Xóa TOÀN BỘ lịch thi đấu môn {currentSport?.name || 'Tất cả các môn'}?
               </h3>
               <p className="text-xs text-slate-500">
-                Toàn bộ các trận đấu của môn {currentSport.name} ({matches.filter((m) => !m.sportId || m.sportId === config.activeSportId).length} trận) sẽ bị xóa hoàn toàn khỏi hệ thống.
+                Toàn bộ các trận đấu của môn {currentSport?.name || 'Tất cả các môn'} ({matches.filter((m) => matchesTournamentScope(m.tournamentId, config.activeTournamentId) && matchesSportScope(m.sportId, config.activeSportId)).length} trận) sẽ bị xóa hoàn toàn khỏi hệ thống.
               </p>
             </div>
 

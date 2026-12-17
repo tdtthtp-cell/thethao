@@ -12,6 +12,7 @@ export interface UserProfile {
   canSyncFirestore?: boolean;
   assignedSports?: string[]; // IDs of sports assigned to this referee/secretary (e.g. ['badminton'])
   assignedCategories?: string[]; // IDs or names of categories assigned (e.g. ['Đơn nam', 'Đôi nam nữ'])
+  assignedTournaments?: string[]; // IDs of tournaments assigned to this admin/official
 }
 
 export interface UserAccount {
@@ -29,6 +30,7 @@ export interface UserAccount {
   createdAt: string;
   assignedSports?: string[];
   assignedCategories?: string[];
+  assignedTournaments?: string[];
 }
 
 export type RankingCriterionRule =
@@ -114,6 +116,8 @@ export type TeamGender = 'male' | 'female' | 'mixed';
 
 export interface Team {
   id: string;
+  tournamentId?: string; // Tournament this team belongs to
+  tournamentName?: string;
   sportId?: string; // Sport this team participates in
   categoryId?: string; // Event/category (e.g. 'Đơn nam', 'Đôi nam', 'Nam')
   categoryName?: string;
@@ -131,10 +135,13 @@ export interface Team {
 
 export interface Athlete {
   id: string;
+  tournamentId?: string;
+  tournamentName?: string;
   teamId: string;
   teamName: string;
   sportId?: string;
   categoryId?: string;
+  categoryName?: string;
   name: string;
   group: string;
   jerseyNumber: number;
@@ -183,6 +190,8 @@ export interface MatchTimer {
 
 export interface Match {
   id: string;
+  tournamentId?: string;
+  tournamentName?: string;
   sportId?: string; // which sport this match belongs to (e.g. 'volleyball', 'badminton')
   categoryId?: string; // which category/event (e.g. 'cat_male', 'cat_ms')
   categoryName?: string; // display name (e.g. 'Nam', 'Đơn nam', 'Đôi nam nữ')
@@ -220,6 +229,24 @@ export interface VenueConfig {
   isDefault?: boolean;
 }
 
+export interface Tournament {
+  id: string;
+  name: string;
+  year: number;
+  schoolName?: string;
+  deptName?: string;
+  organizer?: string;
+  referee?: string;
+  secretary?: string;
+  customGroups?: string[];
+  activeSportId?: string;
+  adminUsernames?: string[]; // Admin usernames/emails assigned to manage this tournament
+  status?: 'upcoming' | 'ongoing' | 'finished';
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface TournamentConfig {
   year: number; // Actual tournament year (e.g. new Date().getFullYear())
   schoolName: string;
@@ -228,8 +255,10 @@ export interface TournamentConfig {
   organizer: string;
   referee: string;
   secretary: string;
+  activeTournamentId?: string; // 'ALL' or specific Tournament.id
   activeSportId: string;
   activeCategoryId?: string; // 'ALL' or specific category id / name
+  sportOrder?: string[]; // Ordered list of sport IDs for UI display
   sportType?: SportType;
   matchSetsRule?: number;
   customGroups: string[];
@@ -281,6 +310,8 @@ export type AuditEntityType = 'team' | 'athlete' | 'match' | 'schedule' | 'confi
 export interface AuditLog {
   id: string;
   timestamp: string; // e.g. "12/11/2026 15:30:20"
+  tournamentId?: string;
+  tournamentName?: string;
   userId?: string;
   userName: string; // e.g. "admin (Ban Tổ Chức)" or "Trần Trọng Tài"
   userRole: UserRole;

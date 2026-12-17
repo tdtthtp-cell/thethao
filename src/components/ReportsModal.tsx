@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   X,
   FileText,
@@ -15,7 +15,13 @@ import {
   Upload,
   Lock,
 } from 'lucide-react';
-import { Athlete, Match, StandingItem, Team, TournamentConfig } from '../types';
+import { Athlete, Match, Sport, StandingItem, Team, Tournament, TournamentConfig } from '../types';
+import {
+  getEffectiveAthleteScope,
+  matchesCategoryScope,
+  matchesSportScope,
+  matchesTournamentScope,
+} from '../services/initialData';
 import {
   exportTournamentToExcel,
   exportMatchMinutesToWord,
@@ -31,6 +37,8 @@ interface ReportsModalProps {
   isOpen: boolean;
   onClose: () => void;
   config: TournamentConfig;
+  tournaments?: Tournament[];
+  sports?: Sport[];
   teams: Team[];
   athletes: Athlete[];
   matches: Match[];
@@ -42,6 +50,8 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
   isOpen,
   onClose,
   config,
+  tournaments = [],
+  sports = [],
   teams,
   athletes,
   matches,
@@ -51,7 +61,51 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
   const [activeTab, setActiveTab] = useState<'standings' | 'schedule' | 'minutes' | 'backup'>('standings');
   const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
   const [selectedStage, setSelectedStage] = useState<string>('ALL');
-  const [selectedMatchId, setSelectedMatchId] = useState<string>(matches[0]?.id || '');
+
+  const currentSport = useMemo(
+    () =>
+      config.activeSportId === 'ALL'
+        ? undefined
+        : sports.find((s) => s.id === config.activeSportId) || sports[0],
+    [sports, config.activeSportId]
+  );
+
+  const scopedTeams = useMemo(
+    () =>
+      teams.filter(
+        (t) =>
+          matchesTournamentScope(t.tournamentId, config.activeTournamentId) &&
+          matchesSportScope(t.sportId, config.activeSportId) &&
+          matchesCategoryScope(t.categoryId, t.gender, config.activeCategoryId, currentSport)
+      ),
+    [teams, config.activeTournamentId, config.activeSportId, config.activeCategoryId, currentSport]
+  );
+
+  const scopedAthletes = useMemo(
+    () =>
+      athletes.filter((a) => {
+        const sc = getEffectiveAthleteScope(a, teams);
+        return (
+          matchesTournamentScope(sc.tournamentId, config.activeTournamentId) &&
+          matchesSportScope(sc.sportId, config.activeSportId) &&
+          matchesCategoryScope(sc.categoryId, sc.gender, config.activeCategoryId, currentSport)
+        );
+      }),
+    [athletes, teams, config.activeTournamentId, config.activeSportId, config.activeCategoryId, currentSport]
+  );
+
+  const scopedMatches = useMemo(
+    () =>
+      matches.filter(
+        (m) =>
+          matchesTournamentScope(m.tournamentId, config.activeTournamentId) &&
+          matchesSportScope(m.sportId, config.activeSportId) &&
+          matchesCategoryScope(m.categoryId, undefined, config.activeCategoryId, currentSport)
+      ),
+    [matches, config.activeTournamentId, config.activeSportId, config.activeCategoryId, currentSport]
+  );
+
+  const [selectedMatchId, setSelectedMatchId] = useState<string>(scopedMatches[0]?.id || '');
   const [encryptPassword, setEncryptPassword] = useState('');
   const [decryptPassword, setDecryptPassword] = useState('');
   const [customJsonFileName, setCustomJsonFileName] = useState(
@@ -61,10 +115,10 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
 
   if (!isOpen) return null;
 
-  const currentMatch = matches.find((m) => m.id === selectedMatchId) || matches[0];
+  const currentMatch = scopedMatches.find((m) => m.id === selectedMatchId) || scopedMatches[0];
 
   // Unique stages for schedule filter
-  const allStages = Array.from(new Set(matches.map((m) => m.stage).filter(Boolean)));
+  const allStages = Array.from(new Set(scopedMatches.map((m) => m.stage).filter(Boolean)));
 
   const handlePrint = () => {
     window.print();
@@ -82,7 +136,7 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
 
   const handleDownloadScheduleWord = () => {
     try {
-      exportScheduleToWord(config, matches, selectedStage);
+      exportScheduleToWord(config, scopedMatches, selectedStage);
       setNotice({ text: 'Đã xuất file Word Lịch Thi Đấu (.doc) thành công!', type: 'success' });
     } catch (e) {
       console.error(e);
@@ -107,7 +161,7 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
 
   const handleExportExcel = () => {
     try {
-      exportTournamentToExcel(config, teams, athletes, matches, standingsByGroup);
+      exportTournamentToExcel(config, scopedTeams, scopedAthletes, scopedMatches, standingsByGroup);
       setNotice({ text: 'Đã xuất file bảng tính Excel (.xlsx) thành công!', type: 'success' });
     } catch (e) {
       console.error(e);
@@ -116,7 +170,14 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
   };
 
   const handleExportJson = () => {
-    const fullData = { config, teams, athletes, matches, timestamp: new Date().toISOString() };
+    const fullData = {
+      config,
+      tournaments,
+      teams: scopedTeams,
+      athletes: scopedAthletes,
+      matches: scopedMatches,
+      timestamp: new Date().toISOString(),
+    };
     const finalName = customJsonFileName.trim() || config.tournamentName || 'Giai_Dau';
     exportTournamentBackupJSON(fullData, finalName);
     setNotice({
@@ -152,7 +213,14 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
       return;
     }
     try {
-      const fullData = { config, teams, athletes, matches, timestamp: new Date().toISOString() };
+      const fullData = {
+        config,
+        tournaments,
+        teams: scopedTeams,
+        athletes: scopedAthletes,
+        matches: scopedMatches,
+        timestamp: new Date().toISOString(),
+      };
       await exportEncryptedBackupPackage(fullData, encryptPassword.trim());
       setEncryptPassword('');
       setNotice({ text: 'Đã mã hóa và tải về gói sao lưu an toàn AES-256!', type: 'success' });
@@ -394,7 +462,7 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                     onChange={(e) => setSelectedStage(e.target.value)}
                     className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold outline-none"
                   >
-                    <option value="ALL">Tất cả các trận ({matches.length})</option>
+                    <option value="ALL">Tất cả các trận ({scopedMatches.length})</option>
                     {allStages.map((stg) => (
                       <option key={stg} value={stg}>{stg}</option>
                     ))}
@@ -439,7 +507,7 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {(selectedStage === 'ALL' ? matches : matches.filter((m) => m.stage === selectedStage)).map((m) => {
+                    {(selectedStage === 'ALL' ? scopedMatches : scopedMatches.filter((m) => m.stage === selectedStage)).map((m) => {
                       let scoreDisplay = '-';
                       if (m.status === 'FINISHED' || m.status === 'LIVE') {
                         scoreDisplay = `${m.scores.set1.home} - ${m.scores.set1.away}`;
@@ -496,7 +564,7 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                     onChange={(e) => setSelectedMatchId(e.target.value)}
                     className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold outline-none"
                   >
-                    {matches.map((m) => (
+                    {scopedMatches.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.code}: {m.home.name} vs {m.away.name} ({m.stage} - {m.time})
                       </option>

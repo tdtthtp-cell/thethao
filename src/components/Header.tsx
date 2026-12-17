@@ -20,17 +20,21 @@ import {
   History,
   FolderOpen,
   Crown,
+  SlidersHorizontal,
 } from 'lucide-react';
-import { TournamentConfig, UserProfile } from '../types';
-import { isSuperAdminUser } from '../services/initialData';
+import { Tournament, TournamentConfig, UserProfile } from '../types';
+import { canManageTournament, isSuperAdminUser, sortSportsByOrder } from '../services/initialData';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   config: TournamentConfig;
   user: UserProfile;
+  tournaments?: Tournament[];
   sports: import('../types').Sport[];
   activeTab: string;
   onTabChange: (tabId: string) => void;
+  onSelectTournament?: (tournamentId: string) => void;
+  onOpenTournamentManager?: () => void;
   onSelectSport: (sportId: string) => void;
   onSelectCategory: (categoryId: string) => void;
   onOpenAuth: () => void;
@@ -85,9 +89,12 @@ const getSportEmoji = (id: string, code: string = ''): string => {
 export const Header: React.FC<HeaderProps> = ({
   config,
   user,
+  tournaments = [],
   sports,
   activeTab,
   onTabChange,
+  onSelectTournament,
+  onOpenTournamentManager,
   onSelectSport,
   onSelectCategory,
   onOpenAuth,
@@ -107,8 +114,25 @@ export const Header: React.FC<HeaderProps> = ({
   const [showThemePicker, setShowThemePicker] = React.useState(false);
   const isSuperAdmin = isSuperAdminUser(user);
 
-  const activeSport = sports.find((s) => s.id === config.activeSportId) || sports[0];
+  const orderedSports = React.useMemo(
+    () => sortSportsByOrder(sports, config.sportOrder),
+    [sports, config.sportOrder]
+  );
+
+  const activeTournamentId = config.activeTournamentId || tournaments[0]?.id || 'ALL';
+  const activeTournament =
+    activeTournamentId !== 'ALL'
+      ? tournaments.find((t) => t.id === activeTournamentId) || tournaments[0]
+      : null;
+
+  const isAllSports = config.activeSportId === 'ALL';
+  const activeSport = isAllSports
+    ? undefined
+    : orderedSports.find((s) => s.id === config.activeSportId) || orderedSports[0];
   const activeCategoryId = config.activeCategoryId || 'ALL';
+  const activeCategoryObj = activeSport?.categories?.find(
+    (c) => c.id === activeCategoryId || c.name === activeCategoryId
+  );
 
   const isAssignedToCurrentSport =
     !user.assignedSports ||
@@ -168,7 +192,9 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Center: Tournament Name (Centered horizontally on desktop) */}
           <div className="hidden lg:flex flex-col items-center justify-center text-center px-3 lg:justify-self-center">
             <h1 className="text-base xl:text-lg font-black tracking-tight text-slate-900 dark:text-white uppercase text-center leading-snug">
-              {config.tournamentName}
+              {activeTournamentId === 'ALL'
+                ? 'HỆ THỐNG QUẢN LÝ NHIỀU GIẢI ĐẤU'
+                : activeTournament?.name || config.tournamentName}
             </h1>
           </div>
 
@@ -400,128 +426,164 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Mobile / Tablet Centered Tournament Name */}
         <div className="lg:hidden pb-2.5 pt-0.5 text-center border-t border-slate-100 dark:border-slate-800/60">
           <h1 className="text-xs sm:text-sm md:text-base font-black tracking-tight text-slate-900 dark:text-white uppercase text-center leading-snug">
-            {config.tournamentName}
+            {activeTournamentId === 'ALL'
+              ? 'HỆ THỐNG QUẢN LÝ NHIỀU GIẢI ĐẤU'
+              : activeTournament?.name || config.tournamentName}
           </h1>
         </div>
       </div>
 
-      {/* 2. Multi-Sport & Category Bar (Thi Đấu Nhiều Môn & Quản Lý Riêng Biệt) */}
-      <div className="border-t border-slate-200/80 dark:border-slate-800 bg-gradient-to-r from-slate-50 via-sky-50/30 to-slate-50 dark:from-slate-950 dark:via-sky-950/20 dark:to-slate-950 px-4 sm:px-6 lg:px-8 py-2">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-          {/* Sports Selector */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar scroll-smooth">
-            <span className="text-[11px] font-extrabold uppercase text-slate-400 tracking-wider shrink-0 flex items-center gap-1">
-              <span>Môn đấu:</span>
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {sports.map((sp) => {
-                const isSelected = sp.id === activeSport?.id;
-                const emoji = getSportEmoji(sp.id, sp.code);
-                const isAssigned =
-                  (user.role === 'referee' || user.role === 'secretary') &&
-                  user.assignedSports &&
-                  user.assignedSports.includes(sp.id);
+      {/* 2. Multi-Tournament, Multi-Sport & Category Dropdown Bar */}
+      <div className="border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/70 px-4 sm:px-6 lg:px-8 py-2">
+        <div className="max-w-7xl mx-auto">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_1fr_auto] gap-2 items-center">
+            {/* Dropdown 1: Giải đấu */}
+            <div className="flex items-center gap-1.5 min-w-0">
+              <label
+                htmlFor="header-tournament-select"
+                className="text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0"
+              >
+                Giải đấu:
+              </label>
+              <select
+                id="header-tournament-select"
+                value={activeTournamentId}
+                onChange={(e) => onSelectTournament && onSelectTournament(e.target.value)}
+                className="w-full min-w-0 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-800 outline-none focus:ring-2 focus:ring-sky-500 truncate cursor-pointer"
+                title="Chọn giải đấu đang làm việc"
+              >
+                <option value="ALL">
+                  Tất cả giải đấu ({tournaments.length})
+                </option>
+                {tournaments.map((t) => {
+                  const assigned = user.role === 'admin' && canManageTournament(user, t);
+                  return (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.year}){assigned && !isSuperAdmin ? ' ✓' : ''}
+                    </option>
+                  );
+                })}
+              </select>
+              {user.role === 'admin' && onOpenTournamentManager && (
+                <button
+                  type="button"
+                  onClick={onOpenTournamentManager}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/50 transition whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Tạo mới, chỉnh sửa hoặc phân quyền Admin theo giải đấu"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden xl:inline">Quản lý giải</span>
+                </button>
+              )}
+            </div>
 
-                return (
-                  <button
-                    key={sp.id}
-                    type="button"
-                    onClick={() => onSelectSport(sp.id)}
-                    className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer border ${
-                      isSelected
-                        ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-sky-300 dark:hover:border-sky-700'
-                    }`}
-                    title={`Chuyển sang quản lý môn ${sp.name}`}
-                  >
-                    <span>{emoji}</span>
-                    <span>{sp.name}</span>
-                    {isAssigned && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Nhiệm vụ của bạn" />
-                    )}
-                  </button>
-                );
-              })}
+            {/* Dropdown 2: Môn thi đấu */}
+            <div className="flex items-center gap-1.5 min-w-0">
+              <label
+                htmlFor="header-sport-select"
+                className="text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0"
+              >
+                Môn thi đấu:
+              </label>
+              <select
+                id="header-sport-select"
+                value={config.activeSportId || 'ALL'}
+                onChange={(e) => onSelectSport(e.target.value)}
+                className="w-full min-w-0 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-800 outline-none focus:ring-2 focus:ring-sky-500 truncate cursor-pointer"
+                title="Chọn môn thi đấu"
+              >
+                <option value="ALL">
+                  Tất cả các môn ({orderedSports.length})
+                </option>
+                {orderedSports.map((sp) => {
+                  const emoji = getSportEmoji(sp.id, sp.code);
+                  const isAssigned =
+                    (user.role === 'referee' || user.role === 'secretary') &&
+                    user.assignedSports &&
+                    user.assignedSports.includes(sp.id);
+                  return (
+                    <option key={sp.id} value={sp.id}>
+                      {emoji} {sp.name}{isAssigned ? ' ✓' : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            {/* Dropdown 3: Nội dung */}
+            <div className="flex items-center gap-1.5 min-w-0">
+              <label
+                htmlFor="header-category-select"
+                className="text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0"
+              >
+                Nội dung:
+              </label>
+              <select
+                id="header-category-select"
+                value={isAllSports ? 'ALL' : activeCategoryId}
+                onChange={(e) => onSelectCategory(e.target.value)}
+                disabled={isAllSports || !activeSport?.categories || activeSport.categories.length === 0}
+                className="w-full min-w-0 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-800 outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-55 truncate cursor-pointer"
+                title="Chọn nội dung thi đấu"
+              >
+                <option value="ALL">
+                  {isAllSports
+                    ? 'Tất cả nội dung (chọn 1 môn)'
+                    : `Tất cả nội dung (${activeSport?.categories?.length || 0})`}
+                </option>
+                {!isAllSports &&
+                  activeSport?.categories?.map((cat) => {
+                    const isCatAssigned =
+                      (user.role === 'referee' || user.role === 'secretary') &&
+                      user.assignedCategories &&
+                      (user.assignedCategories.includes(cat.id) || user.assignedCategories.includes(cat.name));
+                    return (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}{isCatAssigned ? ' ✓' : ''}
+                      </option>
+                    );
+                  })}
+              </select>
+            </div>
+
+            {/* Unboxed Active Context Metadata */}
+            <div className="hidden lg:flex items-center justify-end gap-1.5 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+              <span>{isAllSports ? 'Tất cả các môn' : activeSport?.name}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                {activeCategoryObj ? activeCategoryObj.name : 'Tất cả nội dung'}
+              </span>
             </div>
           </div>
 
-          {/* Event / Category Selector within Active Sport */}
-          {activeSport?.categories && activeSport.categories.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-smooth text-xs">
-              <span className="text-[11px] font-extrabold uppercase text-slate-400 tracking-wider shrink-0">
-                Nội dung:
-              </span>
-              <button
-                type="button"
-                onClick={() => onSelectCategory('ALL')}
-                className={`px-2.5 py-0.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer border ${
-                  activeCategoryId === 'ALL'
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                }`}
-              >
-                Tất cả ({activeSport.categories.length})
-              </button>
-              {activeSport.categories.map((cat) => {
-                const isCatActive = activeCategoryId === cat.id || activeCategoryId === cat.name;
-                const isCatAssigned =
-                  (user.role === 'referee' || user.role === 'secretary') &&
-                  user.assignedCategories &&
-                  (user.assignedCategories.includes(cat.id) || user.assignedCategories.includes(cat.name));
-
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => onSelectCategory(cat.id)}
-                    className={`flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer border ${
-                      isCatActive
-                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
-                        : isCatAssigned
-                        ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                    }`}
-                  >
-                    <span>{cat.name}</span>
-                    {isCatAssigned && (
-                      <span className="text-[10px] text-emerald-600 font-extrabold" title="Phân công cho bạn">
-                        ✓
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+          {/* Referee / Secretary Assignment Scope Notice */}
+          {(user.role === 'referee' || user.role === 'secretary') && (
+            <div className="mt-2 pt-1.5 border-t border-slate-200/60 dark:border-slate-800/60 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>
+                  <strong>Phân công:</strong>{' '}
+                  <span className="font-semibold text-sky-600 dark:text-sky-400">
+                    {user.assignedSports && user.assignedSports.length > 0
+                      ? orderedSports.filter((s) => user.assignedSports?.includes(s.id)).map((s) => s.name).join(', ')
+                      : 'Tất cả các môn'}
+                  </span>
+                  <span aria-hidden="true"> · </span>
+                  <span className="font-semibold text-indigo-600 dark:text-indigo-400">{userAssignedCategoriesText}</span>
+                </span>
+              </div>
+              {!isAssignedToCurrentSport && user.assignedSports && user.assignedSports.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onSelectSport(user.assignedSports![0])}
+                  className="text-xs text-sky-600 dark:text-sky-400 hover:underline font-semibold cursor-pointer"
+                >
+                  ← Về môn được phân công ({orderedSports.find((s) => s.id === user.assignedSports![0])?.name})
+                </button>
+              )}
             </div>
           )}
         </div>
-
-        {/* Referee / Secretary Assignment Scope Notice */}
-        {(user.role === 'referee' || user.role === 'secretary') && (
-          <div className="max-w-7xl mx-auto mt-1.5 pt-1 border-t border-slate-200/50 dark:border-slate-800/50 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>
-                <strong>Phân công nhiệm vụ:</strong> Môn{' '}
-                <strong className="text-sky-600 dark:text-sky-400">
-                  {user.assignedSports && user.assignedSports.length > 0
-                    ? sports.filter((s) => user.assignedSports?.includes(s.id)).map((s) => s.name).join(', ')
-                    : 'Tất cả các môn'}
-                </strong>{' '}
-                — Nội dung:{' '}
-                <strong className="text-indigo-600 dark:text-indigo-400">{userAssignedCategoriesText}</strong>
-              </span>
-            </div>
-            {!isAssignedToCurrentSport && user.assignedSports && user.assignedSports.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onSelectSport(user.assignedSports![0])}
-                className="text-xs text-sky-600 dark:text-sky-400 hover:underline font-bold cursor-pointer"
-              >
-                ← Trở về môn được phân công ({sports.find((s) => s.id === user.assignedSports![0])?.name})
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
       {/* 3. Responsive Dedicated Navigation Bar - Vừa Thân Web */}
