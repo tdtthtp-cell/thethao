@@ -316,6 +316,33 @@ export const INITIAL_SPORTS: Sport[] = [
   },
 ];
 
+export function isIndividualCategory(
+  sportId?: string,
+  categoryId?: string,
+  sports?: Sport[],
+  categoryName?: string
+): boolean {
+  if (!categoryId || categoryId === 'ALL') return false;
+  const sport = sports?.find((s) => s.id === sportId);
+  const cat = sport?.categories?.find(
+    (c) =>
+      c.id === categoryId ||
+      c.name.toLowerCase() === categoryId.toLowerCase() ||
+      (categoryName && c.name.toLowerCase() === categoryName.toLowerCase())
+  );
+  if (cat?.type === 'singles') return true;
+  if (cat?.type === 'team' || cat?.type === 'doubles') return false;
+  const label = `${cat?.name || ''} ${categoryName || ''} ${categoryId}`.toLowerCase();
+  return (
+    label.includes('đơn nam') ||
+    label.includes('đơn nữ') ||
+    label.includes('cá nhân') ||
+    label.includes('singles') ||
+    label.endsWith('_ms') ||
+    label.endsWith('_ws')
+  );
+}
+
 export function isMindSport(sportId?: string, sport?: Sport | null): boolean {
   const combined = `${sportId || ''} ${sport?.id || ''} ${sport?.code || ''} ${sport?.name || ''}`.toLowerCase();
   return (
@@ -425,16 +452,32 @@ export function getEffectiveAthleteScope(
   athlete: Athlete,
   teams: Team[]
 ): { tournamentId?: string; sportId?: string; categoryId?: string; gender?: string } {
-  const linkedTeam = teams.find(
-    (t) =>
-      t.id === athlete.teamId ||
-      (athlete.teamName && t.name.toLowerCase() === athlete.teamName.toLowerCase())
-  );
+  const isTeamlessIndividual = Boolean(athlete.isIndividual) || !athlete.teamId || athlete.teamId.trim() === '';
+  const linkedTeam = isTeamlessIndividual
+    ? undefined
+    : teams.find(
+        (t) =>
+          t.id === athlete.teamId ||
+          (athlete.teamName && t.name.toLowerCase() === athlete.teamName.toLowerCase())
+      );
+
+  let inferredGender: string | undefined = linkedTeam?.gender;
+  if (!inferredGender) {
+    const catLabel = `${athlete.categoryId || ''} ${athlete.categoryName || ''}`.toLowerCase();
+    if (catLabel.includes('nam nữ') || catLabel.includes('hỗn hợp') || catLabel.includes('mixed') || catLabel.includes('_xd')) {
+      inferredGender = 'mixed';
+    } else if (catLabel.includes('nữ') || catLabel.includes('female') || catLabel.includes('_ws') || catLabel.includes('_wd') || catLabel.includes('_wt')) {
+      inferredGender = 'female';
+    } else if (catLabel.includes('nam') || catLabel.includes('male') || catLabel.includes('_ms') || catLabel.includes('_md') || catLabel.includes('_mt')) {
+      inferredGender = 'male';
+    }
+  }
+
   return {
     tournamentId: athlete.tournamentId || linkedTeam?.tournamentId,
     sportId: athlete.sportId || linkedTeam?.sportId,
     categoryId: athlete.categoryId || linkedTeam?.categoryId,
-    gender: linkedTeam?.gender,
+    gender: inferredGender,
   };
 }
 
@@ -633,6 +676,56 @@ export const INITIAL_USER_ACCOUNTS: UserAccount[] = [
     assignedCategories: ['Nam', 'Nữ'],
     createdAt: `${CURRENT_YEAR}-10-05`,
   },
+];
+
+export interface SuggestedTeamTemplate {
+  name: string;
+  group: string;
+  gender: 'male' | 'female' | 'mixed';
+  coachName?: string;
+  color?: string;
+}
+
+/**
+ * Gợi ý danh sách lớp / đội mẫu phổ biến (KHÔNG tự động nạp làm đội mặc định khi tạo giải mới)
+ */
+export const SUGGESTED_SCHOOL_TEAMS: SuggestedTeamTemplate[] = [
+  // Khối 10 - Điểm chính / Phân hiệu
+  { name: '10A1', group: 'Khối 10', gender: 'male', color: '#0284c7' },
+  { name: '10A2', group: 'Khối 10', gender: 'male', color: '#0284c7' },
+  { name: '10A3', group: 'Khối 10', gender: 'male', color: '#0284c7' },
+  { name: '10A4', group: 'Khối 10', gender: 'male', color: '#0284c7' },
+  { name: '10A5', group: 'Khối 10', gender: 'male', color: '#0284c7' },
+  { name: '10A6', group: 'Khối 10', gender: 'male', color: '#0284c7' },
+  { name: '10A7', group: 'Khối 10', gender: 'male', color: '#0284c7' },
+  { name: '10A8', group: 'Khối 10', gender: 'male', color: '#0284c7' },
+  // Khối 11
+  { name: '11B1', group: 'Khối 11', gender: 'male', color: '#16a34a' },
+  { name: '11B2', group: 'Khối 11', gender: 'male', color: '#16a34a' },
+  { name: '11B3', group: 'Khối 11', gender: 'male', color: '#16a34a' },
+  { name: '11B4', group: 'Khối 11', gender: 'male', color: '#16a34a' },
+  { name: '11B5', group: 'Khối 11', gender: 'male', color: '#16a34a' },
+  { name: '11B6', group: 'Khối 11', gender: 'male', color: '#16a34a' },
+  { name: '11B7', group: 'Khối 11', gender: 'male', color: '#16a34a' },
+  { name: '11B8', group: 'Khối 11', gender: 'male', color: '#16a34a' },
+  // Khối 12
+  { name: '12C1', group: 'Khối 12', gender: 'male', color: '#ea580c' },
+  { name: '12C2', group: 'Khối 12', gender: 'male', color: '#ea580c' },
+  { name: '12C3', group: 'Khối 12', gender: 'male', color: '#ea580c' },
+  { name: '12C4', group: 'Khối 12', gender: 'male', color: '#ea580c' },
+  { name: '12C5', group: 'Khối 12', gender: 'male', color: '#ea580c' },
+  { name: '12C6', group: 'Khối 12', gender: 'male', color: '#ea580c' },
+  { name: '12C7', group: 'Khối 12', gender: 'male', color: '#ea580c' },
+  { name: '12C8', group: 'Khối 12', gender: 'male', color: '#ea580c' },
+  // Liên quân lớp thường gặp (Gợi ý từ giải cũ)
+  { name: '10A1,4', group: 'K10_ĐC Nam', gender: 'male', color: '#0284c7' },
+  { name: '10A2,3', group: 'K10_ĐC Nam', gender: 'male', color: '#0284c7' },
+  { name: '10A5,6', group: 'K10_ĐC Nam', gender: 'male', color: '#0284c7' },
+  { name: '10A7,8', group: 'K10_ĐC Nam', gender: 'male', color: '#0284c7' },
+  { name: '11B1,2', group: 'K11_ĐC Nam', gender: 'male', color: '#16a34a' },
+  { name: '11B3,4', group: 'K11_ĐC Nam', gender: 'male', color: '#16a34a' },
+  { name: '12C1,3,7', group: 'K12_ĐC Nam', gender: 'male', color: '#ea580c' },
+  { name: '12C2,5', group: 'K12_ĐC Nam', gender: 'male', color: '#ea580c' },
 ];
 
 export const INITIAL_TEAMS: Team[] = [];

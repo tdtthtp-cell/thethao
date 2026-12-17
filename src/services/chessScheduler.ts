@@ -65,15 +65,25 @@ export function athletesToChessParticipants(
       }
       return true;
     })
-    .map((a) => ({
-      id: `ATH_${a.id}`,
-      sportId: a.sportId || sportId,
-      categoryId: a.categoryId || (categoryId !== 'ALL' ? categoryId : undefined),
-      categoryName: categoryName || undefined,
-      name: a.teamName ? `${a.name} (${a.teamName})` : a.name,
-      group: a.group || 'Chung',
-      color: '#0284c7',
-    }));
+    .map((a) => {
+      const cleanUnit = a.teamName?.trim();
+      const showUnit =
+        cleanUnit &&
+        cleanUnit.toLowerCase() !== 'cá nhân (tự do)' &&
+        cleanUnit.toLowerCase() !== 'cá nhân' &&
+        cleanUnit.toLowerCase() !== 'tự do';
+      return {
+        id: `ATH_${a.id}`,
+        tournamentId: a.tournamentId,
+        tournamentName: a.tournamentName,
+        sportId: a.sportId || sportId,
+        categoryId: a.categoryId || (categoryId !== 'ALL' ? categoryId : undefined),
+        categoryName: categoryName || a.categoryName || undefined,
+        name: showUnit ? `${a.name} (${cleanUnit})` : a.name,
+        group: a.group || 'Chung',
+        color: '#0284c7',
+      };
+    });
 }
 
 function addMinutesToTime(baseDate: string, startTime: string, offsetMinutes: number): { date: string; time: string } {

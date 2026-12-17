@@ -89,6 +89,7 @@
         "name": { "type": "string" },
         "teamId": { "type": "string" },
         "teamName": { "type": "string" },
+        "isIndividual": { "type": "boolean" },
         "group": { "type": "string" },
         "tournamentId": { "type": "string" },
         "tournamentName": { "type": "string" },

@@ -27,7 +27,10 @@ import {
   DEFAULT_TOURNAMENT_ID,
   getEffectiveAthleteScope,
   getMindSportSideLabels,
+  isIndividualCategory,
   isMindSport,
+  matchesCategoryScope,
+  matchesSportScope,
   matchesTournamentScope,
 } from '../services/initialData';
 import {
@@ -191,6 +194,84 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
     });
   }, [safeTeams, selectedTournamentId, selectedSportId, selectedCategoryId, categoriesList]);
 
+  // Individual athletes scoped to selected tournament / sport / category (for teamless singles scheduling)
+  const [stageParticipantSource, setStageParticipantSource] = useState<'auto' | 'teams' | 'athletes'>('auto');
+
+  const scopedAthleteParticipants = useMemo<Team[]>(() => {
+    const safeAthletes = Array.isArray(athletes) ? athletes.filter(Boolean) : [];
+    return safeAthletes
+      .filter((a) => {
+        const sc = getEffectiveAthleteScope(a, safeTeams);
+        if (!matchesTournamentScope(sc.tournamentId, selectedTournamentId)) return false;
+        if (!matchesSportScope(sc.sportId, selectedSportId)) return false;
+        if (!matchesCategoryScope(sc.categoryId, sc.gender, selectedCategoryId, currentSport)) {
+          return false;
+        }
+        return true;
+      })
+      .map((a) => {
+        const sc = getEffectiveAthleteScope(a, safeTeams);
+        const cleanUnit = a.teamName?.trim();
+        const showUnit =
+          cleanUnit &&
+          cleanUnit.toLowerCase() !== 'cá nhân (tự do)' &&
+          cleanUnit.toLowerCase() !== 'cá nhân' &&
+          cleanUnit.toLowerCase() !== 'tự do';
+        return {
+          id: `ATH_${a.id}`,
+          tournamentId: sc.tournamentId || resolvedTournamentId,
+          tournamentName: a.tournamentName || resolvedTournamentName,
+          sportId: sc.sportId || (selectedSportId !== 'ALL' ? selectedSportId : undefined),
+          categoryId:
+            sc.categoryId || (selectedCategoryId !== 'ALL' ? selectedCategoryId : undefined),
+          categoryName:
+            a.categoryName ||
+            categoriesList.find((c) => c.id === (sc.categoryId || selectedCategoryId))?.name,
+          gender: sc.gender,
+          name: showUnit ? `${a.name} (${cleanUnit})` : a.name,
+          group: a.group || 'Chung',
+          color: '#0ea5e9',
+        };
+      });
+  }, [
+    athletes,
+    safeTeams,
+    selectedTournamentId,
+    selectedSportId,
+    selectedCategoryId,
+    currentSport,
+    categoriesList,
+    resolvedTournamentId,
+    resolvedTournamentName,
+  ]);
+
+  const isIndividualEvent = useMemo(
+    () => isIndividualCategory(selectedSportId, selectedCategoryId, safeSports),
+    [selectedSportId, selectedCategoryId, safeSports]
+  );
+
+  const resolvedStageSource: 'teams' | 'athletes' = useMemo(() => {
+    if (stageParticipantSource === 'teams') return 'teams';
+    if (stageParticipantSource === 'athletes') return 'athletes';
+    if (
+      scopedAthleteParticipants.length > 0 &&
+      (isIndividualEvent || activeSportTeams.length === 0)
+    ) {
+      return 'athletes';
+    }
+    return 'teams';
+  }, [
+    stageParticipantSource,
+    scopedAthleteParticipants.length,
+    isIndividualEvent,
+    activeSportTeams.length,
+  ]);
+
+  const effectiveStageTeams = useMemo(
+    () => (resolvedStageSource === 'athletes' ? scopedAthleteParticipants : activeSportTeams),
+    [resolvedStageSource, scopedAthleteParticipants, activeSportTeams]
+  );
+
   // --- CHESS / XIANGQI COMPUTATIONS ---
   const effectiveChessSportId = useMemo(() => {
     if (isMindSport(selectedSportId, currentSport)) return selectedSportId;
@@ -242,6 +323,17 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
       (t) => chessGroupFilter === 'ALL' || (t.group || '') === chessGroupFilter
     );
   }, [athletes, safeTeams, selectedTournamentId, effectiveChessSportId, selectedCategoryId, effectiveChessCategoryName, chessGroupFilter]);
+
+  // Auto-prefer individual athlete profiles in Mind Sports when no teams exist for the scope
+  React.useEffect(() => {
+    if (
+      chessTeamPool.length === 0 &&
+      chessAthletePool.length > 0 &&
+      chessParticipantSource === 'teams'
+    ) {
+      setChessParticipantSource('athletes');
+    }
+  }, [chessTeamPool.length, chessAthletePool.length, chessParticipantSource]);
 
   const chessRawPool = chessParticipantSource === 'athletes' ? chessAthletePool : chessTeamPool;
 
@@ -374,25 +466,25 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
     config?.secretary,
   ]);
 
-  // Derived available groups: dynamically combining config.customGroups AND activeSportTeams groups
+  // Derived available groups: dynamically combining config.customGroups AND effectiveStageTeams groups
   const availableGroups = useMemo(() => {
     const set = new Set<string>();
     (config?.customGroups || []).forEach((g) => {
       if (g && typeof g === 'string' && g.trim()) set.add(g.trim());
     });
-    activeSportTeams.forEach((t) => {
+    effectiveStageTeams.forEach((t) => {
       if (t?.group && typeof t.group === 'string' && t.group.trim()) set.add(t.group.trim());
     });
 
     const list = Array.from(set);
     return sortGroupsByVenue(list);
-  }, [config?.customGroups, activeSportTeams]);
+  }, [config?.customGroups, effectiveStageTeams]);
 
   // Target groups for group stage
   const targetGroups = selectedGroup === 'ALL' ? availableGroups : [selectedGroup];
 
-  // Helper to calculate total teams in selected group
-  const teamsInSelection = activeSportTeams.filter(
+  // Helper to calculate total participants in selected group
+  const teamsInSelection = effectiveStageTeams.filter(
     (t) => selectedGroup === 'ALL' || t?.group === selectedGroup
   );
 
@@ -415,7 +507,7 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
   let matchIndex = (groupAppendMode ? safeMatches.length : 0) + 1;
 
   targetGroups.forEach((grp) => {
-    const grpTeams = activeSportTeams.filter((t) => t?.group === grp);
+    const grpTeams = effectiveStageTeams.filter((t) => t?.group === grp);
     if (grpTeams.length < 2) return;
 
     const venue = getVenueForGroup(grp);
@@ -573,9 +665,9 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
     qualifiedPool = prevWinners.map((i) => ({ team: i.team, rankText: i.rankText }));
   } else {
     // Manual selection
-    qualifiedPool = activeSportTeams
+    qualifiedPool = effectiveStageTeams
       .filter((t) => t && selectedManualTeamIds.includes(t.id))
-      .map((t) => ({ team: t, rankText: t.group || 'Đội' }));
+      .map((t) => ({ team: t, rankText: t.group || (resolvedStageSource === 'athletes' ? 'VĐV' : 'Đội') }));
   }
 
   // Generate Knockout Pairings
@@ -990,7 +1082,9 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
             )}
 
             <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 font-bold text-sky-600 dark:text-sky-400 border border-sky-200 dark:border-sky-800">
-              {activeSportTeams.length} đội khả dụng
+              {resolvedStageSource === 'athletes'
+                ? `${effectiveStageTeams.length} VĐV cá nhân`
+                : `${activeSportTeams.length} đội khả dụng`}
             </span>
           </div>
         </div>
@@ -1054,11 +1148,44 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                     <Users className="w-4 h-4 text-sky-600" />
-                    <span>Chọn Bảng / Khối Cần Xếp Lịch</span>
+                    <span>Chọn Bảng / Khối & Nguồn Tham Gia</span>
                   </label>
-                  <span className="text-xs text-slate-400">
-                    Tổng số: <strong className="text-sky-600 dark:text-sky-400">{teamsInSelection.length} đội</strong> ({availableGroups.length} bảng)
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(scopedAthleteParticipants.length > 0 || activeSportTeams.length > 0) && (
+                      <div className="inline-flex items-center p-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setStageParticipantSource('teams')}
+                          className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
+                            resolvedStageSource === 'teams'
+                              ? 'bg-sky-600 text-white'
+                              : 'text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          Theo Đội ({activeSportTeams.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStageParticipantSource('athletes')}
+                          className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
+                            resolvedStageSource === 'athletes'
+                              ? 'bg-sky-600 text-white'
+                              : 'text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          VĐV Cá Nhân ({scopedAthleteParticipants.length})
+                        </button>
+                      </div>
+                    )}
+                    <span className="text-xs text-slate-400">
+                      Tổng:{' '}
+                      <strong className="text-sky-600 dark:text-sky-400">
+                        {teamsInSelection.length}{' '}
+                        {resolvedStageSource === 'athletes' ? 'VĐV' : 'đội'}
+                      </strong>{' '}
+                      ({availableGroups.length} bảng)
+                    </span>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1073,12 +1200,12 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
                     >
                       <option value="ALL">👉 Tất cả các bảng ({availableGroups.length} bảng)</option>
                       {availableGroups.map((g) => {
-                        const count = activeSportTeams.filter((t) => t?.group === g).length;
+                        const count = effectiveStageTeams.filter((t) => t?.group === g).length;
                         const venue = getVenueForGroup(g);
                         const venueTag = venue === 'branch' ? 'Phân hiệu' : 'Điểm chính';
                         return (
                           <option key={g} value={g}>
-                            Bảng: {g} ({count} đội) · [{venueTag}]
+                            Bảng: {g} ({count} {resolvedStageSource === 'athletes' ? 'VĐV' : 'đội'}) · [{venueTag}]
                           </option>
                         );
                       })}
@@ -1205,13 +1332,14 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
                   {previewGroupMatches.length === 0 ? (
                     <div className="p-8 text-center text-xs text-slate-400 space-y-2">
                       <p>Chưa tạo được trận đấu nào cho các thiết lập hiện tại.</p>
-                      {activeSportTeams.length === 0 ? (
+                      {effectiveStageTeams.length === 0 ? (
                         <p className="text-amber-600 dark:text-amber-400 font-medium">
-                          Gợi ý: Hãy chọn "👉 Tất cả các môn" ở thanh lọc trên cùng nếu danh sách đội chưa được gán môn thi đấu cụ thể!
+                          Chưa có đội hoặc VĐV cá nhân nào trong phạm vi lọc này. Bạn có thể chuyển nguồn sang &quot;VĐV Cá Nhân&quot; hoặc thêm đội ở Danh Sách Đội.
                         </p>
                       ) : (
                         <p className="text-slate-500">
-                          Đã tìm thấy {activeSportTeams.length} đội bóng trong {availableGroups.length} bảng. Hãy đảm bảo mỗi bảng có ít nhất 2 đội để tạo cặp đấu vòng tròn!
+                          Đã tìm thấy {effectiveStageTeams.length}{' '}
+                          {resolvedStageSource === 'athletes' ? 'VĐV' : 'đội'} trong {availableGroups.length} bảng. Hãy đảm bảo mỗi bảng có ít nhất 2 suất để tạo cặp đấu vòng tròn!
                         </p>
                       )}
                     </div>
@@ -1390,21 +1518,51 @@ const ScheduleGeneratorModalInner: React.FC<ScheduleGeneratorModalProps> = ({
                   </button>
                 </div>
 
-                {/* Manual Team Selector if advRule === 'manual' */}
+                {/* Manual Team / Athlete Selector if advRule === 'manual' */}
                 {advRule === 'manual' && (
                   <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-400">
-                      <span>Tích chọn các đội vào vòng đấu này:</span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedManualTeamIds([])}
-                        className="text-xs text-rose-500 hover:underline"
-                      >
-                        Bỏ chọn tất cả
-                      </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-600 dark:text-slate-400">
+                      <span>
+                        Tích chọn các {resolvedStageSource === 'athletes' ? 'VĐV cá nhân' : 'đội'} vào vòng đấu này:
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {(scopedAthleteParticipants.length > 0 || activeSportTeams.length > 0) && (
+                          <div className="inline-flex items-center p-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => setStageParticipantSource('teams')}
+                              className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
+                                resolvedStageSource === 'teams'
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              Theo Đội ({activeSportTeams.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setStageParticipantSource('athletes')}
+                              className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
+                                resolvedStageSource === 'athletes'
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              VĐV Cá Nhân ({scopedAthleteParticipants.length})
+                            </button>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedManualTeamIds([])}
+                          className="text-xs text-rose-500 hover:underline cursor-pointer"
+                        >
+                          Bỏ chọn tất cả
+                        </button>
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto p-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
-                      {activeSportTeams.map((t) => {
+                      {effectiveStageTeams.map((t) => {
                         if (!t) return null;
                         const isSelected = selectedManualTeamIds.includes(t.id);
                         return (

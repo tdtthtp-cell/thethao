@@ -48,6 +48,7 @@ import {
   sortSportsByOrder,
 } from '../services/initialData';
 import { TeamExcelImportModal } from './TeamExcelImportModal';
+import { SuggestedTeamsModal } from './SuggestedTeamsModal';
 import { downloadTeamImportTemplateExcel } from '../services/teamImport';
 import { exportTeamAthletesToExcel, exportAllTeamsAthletesToExcel } from '../services/export';
 import {
@@ -131,8 +132,9 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
     [orderedSports, sportFilter]
   );
 
-  // Excel team import modal state
+  // Excel team import modal & Suggested teams picker modal state
   const [isExcelImportModalOpen, setIsExcelImportModalOpen] = useState(false);
+  const [isSuggestedTeamsModalOpen, setIsSuggestedTeamsModalOpen] = useState(false);
 
   // Bulk selection state
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
@@ -702,6 +704,16 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
 
               <button
                 type="button"
+                onClick={() => setIsSuggestedTeamsModalOpen(true)}
+                className="px-3.5 py-2 bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-amber-200 dark:border-amber-800 cursor-pointer"
+                title="Chọn nhanh các đội từ giải cũ hoặc lớp gợi ý đưa vào giải hiện tại"
+              >
+                <Layers className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>Chọn Đội Gợi Ý</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleOpenAddTeam}
                 className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
               >
@@ -1128,10 +1140,26 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
                 : 'Chưa có đội thi đấu nào được tạo'}
             </h3>
             <p className="text-xs text-slate-500 leading-relaxed">
-              Bạn có thể nhập danh sách các lớp (10A1, 10A2, 11B1...) trực tiếp từ file Excel hoặc nhấn Thêm Đội Mới.
+              Giải đấu mới chưa có đội mặc định. Bạn có thể chọn nhanh các đội gợi ý từ giải cũ, nhập từ file Excel, tạo đội mới thủ công — hoặc đăng ký VĐV cá nhân trực tiếp không cần tạo đội.
             </p>
             {canManage ? (
-              <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIsSuggestedTeamsModalOpen(true)}
+                  className="px-4 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-xs cursor-pointer"
+                >
+                  <Layers className="w-4 h-4" />
+                  <span>Chọn Đội Từ Giải Cũ / Gợi Ý</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenAddTeam}
+                  className="px-4 py-2.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-2 shadow-xs cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Tạo Đội Mới</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setIsExcelImportModalOpen(true)}
@@ -1139,14 +1167,6 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
                 >
                   <FileSpreadsheet className="w-4 h-4" />
                   <span>Nhập Đội Từ File Excel</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={downloadTeamImportTemplateExcel}
-                  className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer border border-slate-200 dark:border-slate-700"
-                >
-                  <Download className="w-4 h-4 text-emerald-600" />
-                  <span>Tải File Mẫu (10A1, 10A2...)</span>
                 </button>
               </div>
             ) : (
@@ -2179,6 +2199,27 @@ export const TabTeams: React.FC<TabTeamsProps> = ({
         onImportTeams={(incomingTeams: Team[], newGroups?: string[], cleanBeforeImport?: boolean) => {
           if (onImportMultipleTeams) {
             onImportMultipleTeams(incomingTeams, newGroups, cleanBeforeImport);
+          }
+        }}
+      />
+
+      {/* Suggested Teams Picker Modal */}
+      <SuggestedTeamsModal
+        isOpen={isSuggestedTeamsModalOpen}
+        onClose={() => setIsSuggestedTeamsModalOpen(false)}
+        teams={teams}
+        tournaments={tournaments}
+        sports={orderedSports}
+        config={config}
+        defaultTargetTournamentId={tournamentFilter}
+        defaultTargetSportId={sportFilter}
+        defaultTargetCategoryId={categoryFilter}
+        onOpenCreateNewTeam={handleOpenAddTeam}
+        onImportSuggestedTeams={(selectedTeams, newGroups) => {
+          if (onImportMultipleTeams) {
+            onImportMultipleTeams(selectedTeams, newGroups, false);
+          } else {
+            selectedTeams.forEach((tm) => onSaveTeam(tm));
           }
         }}
       />

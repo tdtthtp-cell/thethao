@@ -44,7 +44,8 @@ export interface ParsedAthleteItem {
   isValid: boolean;
   errorMessage?: string;
   rawTeamFromExcel?: string;
-  matchMethod?: 'excel_column' | 'excel_sheet' | 'default_filter' | 'manual';
+  isIndividual?: boolean;
+  matchMethod?: 'excel_column' | 'excel_sheet' | 'default_filter' | 'manual' | 'individual';
 }
 
 /**
@@ -241,49 +242,57 @@ export function downloadTeamImportTemplateExcel() {
 }
 
 /**
- * 2. Download Athlete List Template Excel (Specific for a team's roster)
+ * 2. Download Athlete List Template Excel (Specific for a team's roster or individual competitors)
  */
-export function downloadAthleteImportTemplateExcel(teamName = '10A1') {
+export function downloadAthleteImportTemplateExcel(teamName = '10A1', isIndividualMode = false) {
   const wb = XLSX.utils.book_new();
 
   const headers = [
     'STT',
     'Họ Và Tên Vận Động Viên',
     'Số Áo',
-    'Đội / Lớp',
-    'Vị Trí Thi Đấu',
+    isIndividualMode ? 'Đội / Lớp (Tùy chọn)' : 'Đội / Lớp',
+    'Bảng / Khối',
+    'Vị Trí / Nội Dung',
     'Ngày Sinh (YYYY-MM-DD)',
     'Số Điện Thoại Liên Lạc',
     'Số CCCD / Mã Định Danh',
     'Ghi Chú',
   ];
 
-  const sampleRows: (string | number)[][] = [
-    [1, 'Nguyễn Văn Hoàng', 10, teamName, 'Tiền đạo / Chủ công', '2010-05-15', '0912000001', '079201001234', 'Đội trưởng'],
-    [2, 'Trần Quốc Bảo', 1, teamName, 'Thủ môn', '2010-08-20', '0912000002', '079201001235', 'Thủ môn chính'],
-    [3, 'Lê Tuấn Kiệt', 7, teamName, 'Tiền vệ cánh', '2010-03-10', '0912000003', '079201001236', 'Cầu thủ'],
-    [4, 'Phạm Minh Đức', 4, teamName, 'Trung vệ', '2010-11-25', '0912000004', '079201001237', 'Cầu thủ'],
-    [5, 'Võ Gia Huy', 9, teamName, 'Tiền đạo cắm', '2010-07-12', '0912000005', '079201001238', 'Cầu thủ'],
-    [6, 'Đặng Hoàng Long', 8, teamName, 'Tiền vệ trung tâm', '2010-09-05', '0912000006', '079201001239', 'Cầu thủ'],
-    [7, 'Bùi Quốc Anh', 2, teamName, 'Hậu vệ phải', '2010-01-18', '0912000007', '079201001240', 'Cầu thủ'],
-    [8, 'Huỳnh Tấn Tài', 3, teamName, 'Hậu vệ trái', '2010-12-02', '0912000008', '079201001241', 'Cầu thủ'],
-  ];
+  const sampleRows: (string | number)[][] = isIndividualMode
+    ? [
+        [1, 'Nguyễn Văn Hoàng', 1, '10A1', 'Khối 10', 'Đơn nam', '2010-05-15', '0912000001', '079201001234', 'Thi đấu cá nhân'],
+        [2, 'Trần Quốc Bảo', 2, '10A2', 'Khối 10', 'Đơn nam', '2010-08-20', '0912000002', '079201001235', 'Thi đấu cá nhân'],
+        [3, 'Lê Tuấn Kiệt', 3, '', 'Khối 11', 'Đơn nam', '2009-03-10', '0912000003', '079201001236', 'VĐV tự do (không cần tên đội)'],
+        [4, 'Phạm Minh Đức', 4, '11B1', 'Khối 11', 'Đơn nam', '2009-11-25', '0912000004', '079201001237', 'Thi đấu cá nhân'],
+      ]
+    : [
+        [1, 'Nguyễn Văn Hoàng', 10, teamName, 'Khối 10', 'Tiền đạo / Chủ công', '2010-05-15', '0912000001', '079201001234', 'Đội trưởng'],
+        [2, 'Trần Quốc Bảo', 1, teamName, 'Khối 10', 'Thủ môn', '2010-08-20', '0912000002', '079201001235', 'Thủ môn chính'],
+        [3, 'Lê Tuấn Kiệt', 7, teamName, 'Khối 10', 'Tiền vệ cánh', '2010-03-10', '0912000003', '079201001236', 'Cầu thủ'],
+        [4, 'Phạm Minh Đức', 4, teamName, 'Khối 10', 'Trung vệ', '2010-11-25', '0912000004', '079201001237', 'Cầu thủ'],
+        [5, 'Võ Gia Huy', 9, teamName, 'Khối 10', 'Tiền đạo cắm', '2010-07-12', '0912000005', '079201001238', 'Cầu thủ'],
+        [6, 'Đặng Hoàng Long', 8, teamName, 'Khối 10', 'Tiền vệ trung tâm', '2010-09-05', '0912000006', '079201001239', 'Cầu thủ'],
+      ];
 
   const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
   ws['!cols'] = [
     { wch: 6 },
     { wch: 26 },
     { wch: 10 },
+    { wch: 20 },
     { wch: 14 },
     { wch: 22 },
     { wch: 22 },
     { wch: 20 },
     { wch: 24 },
-    { wch: 20 },
+    { wch: 26 },
   ];
-  XLSX.utils.book_append_sheet(wb, ws, `DanhSachVDV_${teamName}`);
+  const sheetSuffix = isIndividualMode ? 'CaNhan' : teamName;
+  XLSX.utils.book_append_sheet(wb, ws, `DanhSachVDV_${sheetSuffix}`.slice(0, 31));
 
-  XLSX.writeFile(wb, `Mau_Danh_Sach_VDV_${teamName}.xlsx`);
+  XLSX.writeFile(wb, `Mau_Danh_Sach_VDV_${sheetSuffix}.xlsx`);
 }
 
 /**
@@ -716,6 +725,11 @@ export interface ParseAthletesResult {
   totalRowsProcessed: number;
 }
 
+export interface ParseAthletesOptions {
+  allowIndividualNoTeam?: boolean;
+  defaultGroup?: string;
+}
+
 /**
  * Heuristically parse raw matrix rows (from Excel or pasted text) into athletes
  */
@@ -723,7 +737,8 @@ export function parseRawAthleteRows(
   rawRows: (string | number)[][],
   sheetName: string,
   teams: Team[],
-  defaultTeam?: Team
+  defaultTeam?: Team,
+  options?: ParseAthletesOptions
 ): ParsedAthleteItem[] {
   if (!rawRows || rawRows.length === 0) return [];
 
@@ -999,29 +1014,61 @@ export function parseRawAthleteRows(
     const nationalId = colMap['nationalId'] !== undefined ? String(row[colMap['nationalId']] || '').trim() : '';
 
     // Match team intelligently:
+    const allowIndividual = Boolean(options?.allowIndividualNoTeam);
     const matchResult = matchTeamForAthlete(rawTeamName, rawGroupName, sheetName, teams, defaultTeam);
 
-    let assignedTeamId = 'T_UNASSIGNED';
-    let assignedTeamName = 'Đội Chưa Phân Lớp';
-    let assignedGroup = 'Khối 10';
+    let assignedTeamId = '';
+    let assignedTeamName = 'Cá nhân (Tự do)';
+    let assignedGroup = rawGroupName || options?.defaultGroup || 'Khối 10';
+    let isIndividualRow = false;
+    let resolvedMethod: ParsedAthleteItem['matchMethod'] = matchResult.method;
 
-    if (matchResult.team) {
+    if (allowIndividual && !defaultTeam) {
+      // Individual mode: Do NOT require or auto-create a Team record even if class/unit text is present
+      if (matchResult.team && !rawTeamName) {
+        assignedTeamId = matchResult.team.id;
+        assignedTeamName = matchResult.team.name;
+        assignedGroup = matchResult.team.group;
+      } else {
+        isIndividualRow = true;
+        assignedTeamId = '';
+        assignedTeamName = matchResult.rawTeamFromExcel || rawTeamName || 'Cá nhân (Tự do)';
+        const gMatch = assignedTeamName.match(/^(10|11|12)/);
+        assignedGroup = rawGroupName || (gMatch ? `Khối ${gMatch[1]}` : (options?.defaultGroup || 'Khối 10'));
+        resolvedMethod = 'individual';
+      }
+    } else if (matchResult.team) {
       assignedTeamId = matchResult.team.id;
       assignedTeamName = matchResult.team.name;
       assignedGroup = matchResult.team.group;
     } else if (matchResult.rawTeamFromExcel) {
-      assignedTeamName = matchResult.rawTeamFromExcel;
-      assignedTeamId = `T_IMP_${assignedTeamName.replace(/[^a-zA-Z0-9]/g, '_')}`;
-      const gMatch = assignedTeamName.match(/^(10|11|12)/);
-      assignedGroup = rawGroupName || (gMatch ? `Khối ${gMatch[1]}` : (defaultTeam?.group || 'Khối 10'));
+      if (allowIndividual) {
+        isIndividualRow = true;
+        assignedTeamId = '';
+        assignedTeamName = matchResult.rawTeamFromExcel;
+        const gMatch = assignedTeamName.match(/^(10|11|12)/);
+        assignedGroup = rawGroupName || (gMatch ? `Khối ${gMatch[1]}` : (options?.defaultGroup || 'Khối 10'));
+        resolvedMethod = 'individual';
+      } else {
+        assignedTeamName = matchResult.rawTeamFromExcel;
+        assignedTeamId = `T_IMP_${assignedTeamName.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const gMatch = assignedTeamName.match(/^(10|11|12)/);
+        assignedGroup = rawGroupName || (gMatch ? `Khối ${gMatch[1]}` : (defaultTeam?.group || options?.defaultGroup || 'Khối 10'));
+      }
     } else if (defaultTeam) {
       assignedTeamId = defaultTeam.id;
       assignedTeamName = defaultTeam.name;
       assignedGroup = defaultTeam.group;
-    } else if (teams.length > 0) {
+    } else if (teams.length > 0 && !allowIndividual) {
       assignedTeamId = teams[0].id;
       assignedTeamName = teams[0].name;
       assignedGroup = teams[0].group;
+    } else {
+      isIndividualRow = true;
+      assignedTeamId = '';
+      assignedTeamName = 'Cá nhân (Tự do)';
+      assignedGroup = rawGroupName || options?.defaultGroup || 'Khối 10';
+      resolvedMethod = 'individual';
     }
 
     results.push({
@@ -1039,7 +1086,8 @@ export function parseRawAthleteRows(
       rawRowNumber: r + 1,
       isValid: true,
       rawTeamFromExcel: rawTeamName,
-      matchMethod: matchResult.method,
+      isIndividual: isIndividualRow,
+      matchMethod: resolvedMethod,
     });
   }
 
@@ -1054,7 +1102,8 @@ export async function parseAthletesFromExcel(
   file: File,
   teams: Team[],
   defaultTeamId?: string,
-  targetSheetName?: string
+  targetSheetName?: string,
+  options?: ParseAthletesOptions
 ): Promise<ParsedAthleteItem[]> {
   const data = await file.arrayBuffer();
   const wb = XLSX.read(data, { type: 'array' });
@@ -1103,7 +1152,7 @@ export async function parseAthletesFromExcel(
     const rawRows = XLSX.utils.sheet_to_json<(string | number)[]>(ws, { header: 1, defval: '' });
     if (rawRows.length === 0) return;
 
-    const sheetAthletes = parseRawAthleteRows(rawRows, sheetName, teams, defaultTeam);
+    const sheetAthletes = parseRawAthleteRows(rawRows, sheetName, teams, defaultTeam, options);
     parsedAthletes.push(...sheetAthletes);
   });
 
@@ -1133,7 +1182,8 @@ export async function getExcelWorkbookSheets(file: File): Promise<string[]> {
 export function parseAthletesFromClipboardText(
   text: string,
   teams: Team[],
-  defaultTeamId?: string
+  defaultTeamId?: string,
+  options?: ParseAthletesOptions
 ): ParsedAthleteItem[] {
   if (!text || !text.trim()) return [];
 
@@ -1152,6 +1202,6 @@ export function parseAthletesFromClipboardText(
     return line.split(',').map((c) => c.trim());
   });
 
-  return parseRawAthleteRows(rawRows, 'PastedData', teams, defaultTeam);
+  return parseRawAthleteRows(rawRows, 'PastedData', teams, defaultTeam, options);
 }
 

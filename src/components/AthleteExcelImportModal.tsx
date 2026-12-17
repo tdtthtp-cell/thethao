@@ -25,6 +25,7 @@ import {
 import { Athlete, Sport, Team, Tournament, TournamentConfig, UserProfile } from '../types';
 import {
   DEFAULT_TOURNAMENT_ID,
+  isIndividualCategory,
   matchesCategoryScope,
   matchesSportScope,
   matchesTournamentScope,
@@ -115,18 +116,20 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
     [orderedSports, importSportId]
   );
 
+  // Strictly scope teams to chosen tournament + sport + category (NO fallback to old tournaments)
   const scopedTeams = useMemo(() => {
-    const list = teams.filter(
+    return teams.filter(
       (t) =>
         matchesTournamentScope(t.tournamentId, importTournamentId) &&
         matchesSportScope(t.sportId, importSportId) &&
         matchesCategoryScope(t.categoryId, t.gender, importCategoryId, activeImportSport)
     );
-    return list.length > 0 ? list : teams;
   }, [teams, importTournamentId, importSportId, importCategoryId, activeImportSport]);
 
-  // Selected default team when importing
+  // Selected default team when importing (empty string '' means individual without a team)
   const [targetTeamId, setTargetTeamId] = useState<string>('');
+  const [isIndividualMode, setIsIndividualMode] = useState<boolean>(false);
+  const [defaultGroup, setDefaultGroup] = useState<string>(config?.customGroups?.[0] || 'Khối 10');
 
   // Close on Escape key
   useEffect(() => {
@@ -153,6 +156,7 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
       setImportTournamentId(initTour);
       setImportSportId(initSport);
       setImportCategoryId(initCat);
+      setDefaultGroup(config?.customGroups?.[0] || 'Khối 10');
 
       const sportObj = orderedSports.find((s) => s.id === initSport) || null;
       const initialScoped = teams.filter(
@@ -161,17 +165,24 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
           matchesSportScope(t.sportId, initSport) &&
           matchesCategoryScope(t.categoryId, t.gender, initCat, sportObj)
       );
-      const pool = initialScoped.length > 0 ? initialScoped : teams;
 
-      if (initialTeamFilter && initialTeamFilter !== 'ALL') {
-        const found = pool.find(
-          (t) => t.id === initialTeamFilter || t.name.toLowerCase() === initialTeamFilter.toLowerCase()
-        ) || teams.find(
-          (t) => t.id === initialTeamFilter || t.name.toLowerCase() === initialTeamFilter.toLowerCase()
-        );
-        setTargetTeamId(found ? found.id : pool[0]?.id || '');
-      } else if (pool.length > 0) {
-        setTargetTeamId(pool[0].id);
+      if (initialTeamFilter && initialTeamFilter !== 'ALL' && initialTeamFilter !== '__INDIVIDUAL__') {
+        const found =
+          initialScoped.find(
+            (t) => t.id === initialTeamFilter || t.name.toLowerCase() === initialTeamFilter.toLowerCase()
+          ) ||
+          teams.find(
+            (t) => t.id === initialTeamFilter || t.name.toLowerCase() === initialTeamFilter.toLowerCase()
+          );
+        setTargetTeamId(found ? found.id : '');
+        setIsIndividualMode(!found);
+      } else {
+        const autoInd =
+          initialTeamFilter === '__INDIVIDUAL__' ||
+          isIndividualCategory(initSport, initCat, orderedSports) ||
+          initialScoped.length === 0;
+        setIsIndividualMode(autoInd);
+        setTargetTeamId(autoInd ? '' : initialScoped[0]?.id || '');
       }
     } else {
       setFile(null);
@@ -185,13 +196,14 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
       setErrorMessage(null);
       setPastedText('');
       setActiveInputTab('file');
+      setIsIndividualMode(false);
     }
-  }, [isOpen, initialTeamFilter, teams, tournaments, config?.activeTournamentId, config?.activeSportId, config?.activeCategoryId, orderedSports]);
+  }, [isOpen, initialTeamFilter, teams, tournaments, config?.activeTournamentId, config?.activeSportId, config?.activeCategoryId, config?.customGroups, orderedSports]);
 
   const currentTargetTeam =
-    scopedTeams.find((t) => t.id === targetTeamId) ||
-    teams.find((t) => t.id === targetTeamId) ||
-    scopedTeams[0];
+    targetTeamId && targetTeamId !== ''
+      ? scopedTeams.find((t) => t.id === targetTeamId) || teams.find((t) => t.id === targetTeamId)
+      : undefined;
 
   // Distinct list of teams available (including any newly detected teams from Excel)
   const combinedTeamsList = useMemo(() => {
@@ -199,7 +211,7 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
     scopedTeams.forEach((t) => map.set(t.id, { id: t.id, name: t.name, group: t.group }));
 
     previewAthletes.forEach((a) => {
-      if (a.teamId && !map.has(a.teamId)) {
+      if (a.teamId && !a.isIndividual && !map.has(a.teamId)) {
         map.set(a.teamId, { id: a.teamId, name: a.teamName, group: a.group });
       }
     });
@@ -224,7 +236,13 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
 
       // 2. Parse athletes
       const targetSheet = sheetName === 'ALL' ? undefined : sheetName;
-      const res = await parseAthletesFromExcel(f, scopedTeams, targetTeamId || undefined, targetSheet);
+      const res = await parseAthletesFromExcel(
+        f,
+        scopedTeams,
+        isIndividualMode ? undefined : targetTeamId || undefined,
+        targetSheet,
+        { allowIndividualNoTeam: isIndividualMode, defaultGroup }
+      );
 
       if (res.length === 0) {
         setErrorMessage(
@@ -296,7 +314,12 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
     setErrorMessage(null);
 
     try {
-      const res = parseAthletesFromClipboardText(pastedText, scopedTeams, targetTeamId || undefined);
+      const res = parseAthletesFromClipboardText(
+        pastedText,
+        scopedTeams,
+        isIndividualMode ? undefined : targetTeamId || undefined,
+        { allowIndividualNoTeam: isIndividualMode, defaultGroup }
+      );
       if (res.length === 0) {
         setErrorMessage(
           'Không tìm thấy dòng dữ liệu vận động viên nào hợp lệ. Vui lòng sao chép các hàng từ Excel có chứa tên học sinh/cầu thủ.'
@@ -313,6 +336,24 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
   };
 
   const handleTeamChange = (id: string, newTeamId: string) => {
+    if (!newTeamId) {
+      setPreviewAthletes((prev) =>
+        prev.map((a) =>
+          a.id === id
+            ? {
+                ...a,
+                teamId: '',
+                teamName: a.rawTeamFromExcel || 'Cá nhân (Tự do)',
+                group: a.group || defaultGroup,
+                isIndividual: true,
+                matchMethod: 'individual',
+              }
+            : a
+        )
+      );
+      return;
+    }
+
     const targetTeam = combinedTeamsList.find((t) => t.id === newTeamId);
     if (!targetTeam) return;
 
@@ -324,6 +365,7 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
               teamId: targetTeam.id,
               teamName: targetTeam.name,
               group: targetTeam.group,
+              isIndividual: false,
               matchMethod: 'manual',
             }
           : a
@@ -331,8 +373,22 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
     );
   };
 
-  // Bulk assign all athletes to a selected team
+  // Bulk assign all athletes to a selected team or individual mode
   const handleAssignAllToTeam = (teamIdToAssign: string) => {
+    if (!teamIdToAssign) {
+      setPreviewAthletes((prev) =>
+        prev.map((a) => ({
+          ...a,
+          teamId: '',
+          teamName: a.rawTeamFromExcel || 'Cá nhân (Tự do)',
+          group: a.group || defaultGroup,
+          isIndividual: true,
+          matchMethod: 'individual',
+        }))
+      );
+      return;
+    }
+
     const targetTeam = combinedTeamsList.find((t) => t.id === teamIdToAssign);
     if (!targetTeam) return;
 
@@ -342,6 +398,7 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
         teamId: targetTeam.id,
         teamName: targetTeam.name,
         group: targetTeam.group,
+        isIndividual: false,
         matchMethod: 'manual',
       }))
     );
@@ -390,7 +447,11 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
       a.teamName.toLowerCase().includes(searchFilter.toLowerCase()) ||
       (a.rawTeamFromExcel && a.rawTeamFromExcel.toLowerCase().includes(searchFilter.toLowerCase()));
 
-    const matchTeam = teamFilter === 'ALL' || a.teamId === teamFilter || a.teamName === teamFilter;
+    const matchTeam =
+      teamFilter === 'ALL' ||
+      (teamFilter === '__INDIVIDUAL__'
+        ? Boolean(a.isIndividual || !a.teamId)
+        : a.teamId === teamFilter || a.teamName === teamFilter);
     return matchSearch && matchTeam;
   });
 
@@ -419,13 +480,17 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
           ? await encryptText(item.phone)
           : 'e2ee:aXRtc3BvcnRfZW5j';
 
-        const foundTeam =
-          scopedTeams.find(
-            (t) => t.id === item.teamId || t.name.toLowerCase() === item.teamName.toLowerCase()
-          ) ||
-          teams.find(
-            (t) => t.id === item.teamId || t.name.toLowerCase() === item.teamName.toLowerCase()
-          );
+        const rowIsIndividual = Boolean(item.isIndividual || !item.teamId || item.teamId.trim() === '');
+        const foundTeam = rowIsIndividual
+          ? undefined
+          : scopedTeams.find(
+              (t) => t.id === item.teamId || t.name.toLowerCase() === item.teamName.toLowerCase()
+            ) ||
+            teams.find(
+              (t) =>
+                matchesTournamentScope(t.tournamentId, importTournamentId) &&
+                (t.id === item.teamId || t.name.toLowerCase() === item.teamName.toLowerCase())
+            );
 
         const resolvedSportId =
           importSportId && importSportId !== 'ALL' ? importSportId : foundTeam?.sportId;
@@ -446,9 +511,10 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
           tournamentName: tourObj?.name || foundTeam?.tournamentName || config?.tournamentName,
           name: item.name,
           jerseyNumber: item.jerseyNumber,
-          teamId: item.teamId,
-          teamName: item.teamName,
-          group: item.group,
+          teamId: rowIsIndividual ? '' : item.teamId,
+          teamName: item.teamName || 'Cá nhân (Tự do)',
+          isIndividual: rowIsIndividual,
+          group: item.group || defaultGroup,
           sportId: resolvedSportId,
           categoryId: resolvedCatId,
           categoryName: catObj?.name || foundTeam?.categoryName,
@@ -614,71 +680,154 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
             </div>
             <button
               type="button"
-              onClick={() => downloadAthleteImportTemplateExcel(currentTargetTeam?.name || '10A1')}
+              onClick={() =>
+                downloadAthleteImportTemplateExcel(
+                  currentTargetTeam?.name || '10A1',
+                  isIndividualMode
+                )
+              }
               className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-xs shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Tải Mẫu VĐV (.xlsx)</span>
+              <span>{isIndividualMode ? 'Tải Mẫu VĐV Cá Nhân (.xlsx)' : 'Tải Mẫu VĐV (.xlsx)'}</span>
             </button>
           </div>
 
           {/* Tournament, Sport & Category Scope Selector */}
           {(tournaments.length > 0 || orderedSports.length > 0) && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-slate-200/80 dark:border-slate-800">
-              {tournaments.length > 0 && (
+            <div className="p-3.5 bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-slate-200/80 dark:border-slate-800 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {tournaments.length > 0 && (
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                      Giải Đấu
+                    </label>
+                    <select
+                      value={importTournamentId}
+                      onChange={(e) => {
+                        const nextTour = e.target.value;
+                        setImportTournamentId(nextTour);
+                        const nextPool = teams.filter(
+                          (t) =>
+                            matchesTournamentScope(t.tournamentId, nextTour) &&
+                            matchesSportScope(t.sportId, importSportId)
+                        );
+                        if (nextPool.length === 0) {
+                          setIsIndividualMode(true);
+                          setTargetTeamId('');
+                        }
+                      }}
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none"
+                    >
+                      {tournaments.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name} ({t.year})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                    Giải Đấu
+                    Nhập VĐV Cho Môn Thi Đấu
                   </label>
                   <select
-                    value={importTournamentId}
-                    onChange={(e) => setImportTournamentId(e.target.value)}
+                    value={importSportId}
+                    onChange={(e) => {
+                      const nextSp = e.target.value;
+                      setImportSportId(nextSp);
+                      setImportCategoryId('ALL');
+                      const nextPool = teams.filter(
+                        (t) =>
+                          matchesTournamentScope(t.tournamentId, importTournamentId) &&
+                          matchesSportScope(t.sportId, nextSp)
+                      );
+                      if (nextPool.length === 0) {
+                        setIsIndividualMode(true);
+                        setTargetTeamId('');
+                      }
+                    }}
                     className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none"
                   >
-                    {tournaments.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.year})
+                    {orderedSports.map((sp) => (
+                      <option key={sp.id} value={sp.id}>
+                        {sp.name}
                       </option>
                     ))}
                   </select>
                 </div>
-              )}
-              <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Nhập VĐV Cho Môn Thi Đấu
-                </label>
-                <select
-                  value={importSportId}
-                  onChange={(e) => {
-                    const nextSp = e.target.value;
-                    setImportSportId(nextSp);
-                    setImportCategoryId('ALL');
-                  }}
-                  className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none"
-                >
-                  {orderedSports.map((sp) => (
-                    <option key={sp.id} value={sp.id}>
-                      {sp.name}
-                    </option>
-                  ))}
-                </select>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Nội Dung Thi Đấu
+                  </label>
+                  <select
+                    value={importCategoryId}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      setImportCategoryId(nextCat);
+                      if (isIndividualCategory(importSportId, nextCat, orderedSports)) {
+                        setIsIndividualMode(true);
+                        setTargetTeamId('');
+                      }
+                    }}
+                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none"
+                  >
+                    <option value="ALL">Theo đội / Tất cả nội dung</option>
+                    {(activeImportSport?.categories || []).map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Nội Dung Thi Đấu
+
+              {/* Individual / Teamless Athlete Mode Toggle */}
+              <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <label className="flex items-start gap-2 cursor-pointer text-xs">
+                  <input
+                    type="checkbox"
+                    checked={isIndividualMode}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setIsIndividualMode(checked);
+                      if (checked) {
+                        setTargetTeamId('');
+                      } else {
+                        setTargetTeamId(scopedTeams[0]?.id || '');
+                      }
+                    }}
+                    className="mt-0.5 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                  />
+                  <div>
+                    <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                      Nhập danh sách VĐV thi đấu nội dung cá nhân (không bắt buộc nằm trong danh sách đội)
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Hệ thống sẽ không tự tạo đội bóng hay gán nhầm vào đội giải cũ. Cột &quot;Đội / Lớp&quot; trong Excel có thể để trống hoặc ghi tên lớp để tham khảo.
+                    </span>
+                  </div>
                 </label>
-                <select
-                  value={importCategoryId}
-                  onChange={(e) => setImportCategoryId(e.target.value)}
-                  className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 outline-none"
-                >
-                  <option value="ALL">Theo đội / Tất cả nội dung</option>
-                  {(activeImportSport?.categories || []).map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
+
+                {isIndividualMode && (
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="text-slate-500 font-semibold whitespace-nowrap">Khối mặc định:</span>
+                    <select
+                      value={defaultGroup}
+                      onChange={(e) => setDefaultGroup(e.target.value)}
+                      className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold"
+                    >
+                      {(config?.customGroups && config.customGroups.length > 0
+                        ? config.customGroups
+                        : ['Khối 10', 'Khối 11', 'Khối 12']
+                      ).map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -954,27 +1103,30 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
                   </div>
 
                   {/* Bulk Assign All Button */}
-                  {targetTeamId && (
-                    <button
-                      type="button"
-                      onClick={() => handleAssignAllToTeam(targetTeamId)}
-                      className="px-3 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                      title="Gán tất cả vận động viên trong danh sách cho đội này"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Gán tất cả cho {currentTargetTeam?.name}</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleAssignAllToTeam(targetTeamId)}
+                    className="px-3 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    title="Gán tất cả vận động viên trong danh sách theo lựa chọn này"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>
+                      {targetTeamId
+                        ? `Gán tất cả cho ${currentTargetTeam?.name || 'đội đã chọn'}`
+                        : 'Chuyển tất cả thành VĐV Cá nhân (Không thuộc đội)'}
+                    </span>
+                  </button>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-indigo-100 dark:border-indigo-900/60 text-xs">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-slate-600 dark:text-slate-300 font-semibold">Đội ưu tiên / Bộ lọc:</span>
+                    <span className="text-slate-600 dark:text-slate-300 font-semibold">Phân bổ mặc định:</span>
                     <select
                       value={targetTeamId}
                       onChange={(e) => setTargetTeamId(e.target.value)}
                       className="px-2.5 py-1 bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 rounded-lg text-xs font-bold text-indigo-700 dark:text-indigo-300 outline-none"
                     >
+                      <option value="">-- Cá nhân (Không thuộc đội) --</option>
                       {combinedTeamsList.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name} ({t.group})
@@ -1019,7 +1171,10 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
                     onChange={(e) => setTeamFilter(e.target.value)}
                     className="px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs"
                   >
-                    <option value="ALL">Tất cả đội ({previewAthletes.length})</option>
+                    <option value="ALL">Tất cả ({previewAthletes.length})</option>
+                    {previewAthletes.some((a) => a.isIndividual || !a.teamId) && (
+                      <option value="__INDIVIDUAL__">VĐV Cá nhân (Không thuộc đội)</option>
+                    )}
                     {combinedTeamsList.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}
@@ -1081,10 +1236,11 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
                           <td className="p-3">
                             <div className="space-y-1">
                               <select
-                                value={a.teamId}
+                                value={a.isIndividual || !a.teamId ? '' : a.teamId}
                                 onChange={(e) => handleTeamChange(a.id, e.target.value)}
                                 className="px-2 py-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100"
                               >
+                                <option value="">-- Cá nhân (Không thuộc đội) --</option>
                                 {combinedTeamsList.map((t) => (
                                   <option key={t.id} value={t.id}>
                                     {t.name} ({t.group})
@@ -1092,6 +1248,11 @@ export const AthleteExcelImportModal: React.FC<AthleteExcelImportModalProps> = (
                                 ))}
                               </select>
                               <div className="flex items-center gap-1 text-[10px]">
+                                {a.matchMethod === 'individual' && (
+                                  <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                                    ✓ VĐV Cá nhân{a.rawTeamFromExcel ? ` (${a.rawTeamFromExcel})` : ''}
+                                  </span>
+                                )}
                                 {a.matchMethod === 'excel_column' && (
                                   <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
                                     ✓ Từ cột: &quot;{a.rawTeamFromExcel}&quot;

@@ -3,6 +3,7 @@ import { X, Lock, ShieldCheck, UserPlus, FileSpreadsheet } from 'lucide-react';
 import { Athlete, Sport, Team, Tournament, TournamentConfig, UserProfile } from '../types';
 import {
   DEFAULT_TOURNAMENT_ID,
+  isIndividualCategory,
   matchesSportScope,
   matchesTournamentScope,
   sortSportsByOrder,
@@ -54,7 +55,16 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
       (config?.activeCategoryId && config.activeCategoryId !== 'ALL' ? config.activeCategoryId : '')
   );
   const [name, setName] = useState(athlete?.name || '');
-  const [teamId, setTeamId] = useState(athlete?.teamId || (teams[0]?.id || ''));
+  const [teamId, setTeamId] = useState(athlete?.teamId || '');
+  const [isIndividual, setIsIndividual] = useState<boolean>(
+    Boolean(athlete?.isIndividual) || (Boolean(athlete) && !athlete?.teamId)
+  );
+  const [customGroup, setCustomGroup] = useState<string>(
+    athlete?.group || config?.customGroups?.[0] || 'Khối 10'
+  );
+  const [unitLabel, setUnitLabel] = useState<string>(
+    athlete?.isIndividual && athlete?.teamName !== 'Cá nhân (Tự do)' ? athlete.teamName : ''
+  );
   const [jerseyNumber, setJerseyNumber] = useState<number>(athlete?.jerseyNumber ?? 10);
   const [position, setPosition] = useState(athlete?.position || 'Tiền đạo / Chủ công');
   const [dateOfBirth, setDateOfBirth] = useState(athlete?.dateOfBirth || '2010-01-01');
@@ -66,7 +76,8 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
   // Sync state whenever modal opens or active athlete prop changes
   useEffect(() => {
     if (isOpen) {
-      const linkedTeam = teams.find((t) => t.id === athlete?.teamId);
+      const hasLinkedTeamId = Boolean(athlete?.teamId && athlete.teamId.trim() !== '');
+      const linkedTeam = hasLinkedTeamId ? teams.find((t) => t.id === athlete?.teamId) : undefined;
       const initTourId =
         athlete?.tournamentId ||
         linkedTeam?.tournamentId ||
@@ -87,48 +98,83 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
           matchesTournamentScope(t.tournamentId, initTourId) &&
           matchesSportScope(t.sportId, initSportId)
       );
-      const fallbackTeam = matchingTeams[0] || teams[0];
+
+      const isEditExisting = Boolean(athlete && athlete.id && athlete.id.trim() !== '');
+      const isPrefilledTeam = Boolean(!isEditExisting && athlete?.teamId);
+      const shouldDefaultIndividual = isEditExisting
+        ? Boolean(athlete?.isIndividual || !athlete?.teamId)
+        : !isPrefilledTeam &&
+          (isIndividualCategory(initSportId, initCategoryId, orderedSports) ||
+            matchingTeams.length === 0);
 
       setTournamentId(initTourId);
       setSportId(initSportId);
       setCategoryId(initCategoryId);
       setName(athlete?.name || '');
-      setTeamId(athlete?.teamId || fallbackTeam?.id || '');
-      setJerseyNumber(athlete?.jerseyNumber ?? 10);
-      setPosition(athlete?.position || 'Tiền đạo / Chủ công');
+      setIsIndividual(shouldDefaultIndividual);
+      setTeamId(
+        shouldDefaultIndividual ? '' : athlete?.teamId || matchingTeams[0]?.id || ''
+      );
+      setCustomGroup(athlete?.group || config?.customGroups?.[0] || 'Khối 10');
+      setUnitLabel(
+        shouldDefaultIndividual &&
+          athlete?.teamName &&
+          athlete.teamName !== 'Cá nhân (Tự do)' &&
+          athlete.teamName !== 'Đội Tự Do'
+          ? athlete.teamName
+          : ''
+      );
+      setJerseyNumber(athlete?.jerseyNumber ?? (shouldDefaultIndividual ? 1 : 10));
+      setPosition(
+        athlete?.position || (shouldDefaultIndividual ? 'VĐV Cá nhân' : 'Tiền đạo / Chủ công')
+      );
       setDateOfBirth(athlete?.dateOfBirth || '2010-01-01');
       setNationalId('');
       setPhone('');
       setStatus(athlete?.status || (user.role === 'admin' ? 'approved' : 'pending'));
       setIsSubmitting(false);
     }
-  }, [isOpen, athlete, teams, tournaments, user.role, config?.activeTournamentId, config?.activeSportId, config?.activeCategoryId]);
+  }, [
+    isOpen,
+    athlete,
+    teams,
+    tournaments,
+    orderedSports,
+    user.role,
+    config?.activeTournamentId,
+    config?.activeSportId,
+    config?.activeCategoryId,
+    config?.customGroups,
+  ]);
 
   const selectedSportObj = useMemo(
     () => orderedSports.find((s) => s.id === sportId) || null,
     [orderedSports, sportId]
   );
 
+  // Strict scoping: NEVER fall back to teams from old/other tournaments
   const selectableTeams = useMemo(() => {
-    const filtered = teams.filter(
-      (t) => matchesSportScope(t.sportId, sportId) || (athlete?.teamId && t.id === athlete.teamId)
+    return teams.filter(
+      (t) =>
+        (matchesTournamentScope(t.tournamentId, tournamentId) &&
+          matchesSportScope(t.sportId, sportId)) ||
+        (athlete?.teamId && t.id === athlete.teamId)
     );
-    return filtered.length > 0 ? filtered : teams;
-  }, [teams, sportId, athlete?.teamId]);
+  }, [teams, tournamentId, sportId, athlete?.teamId]);
 
   if (!isOpen) return null;
 
   const isEditing = Boolean(athlete && athlete.id && athlete.id.trim() !== '');
+  const effectiveIndividual = isIndividual || !teamId;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return alert('Vui lòng nhập họ và tên vận động viên!');
 
     setIsSubmitting(true);
-    const selectedTeam =
-      selectableTeams.find((t) => t.id === teamId) ||
-      teams.find((t) => t.id === teamId) ||
-      selectableTeams[0];
+    const selectedTeam = effectiveIndividual
+      ? undefined
+      : selectableTeams.find((t) => t.id === teamId) || teams.find((t) => t.id === teamId);
 
     const effectiveSportId =
       sportId ||
@@ -146,24 +192,24 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
     const encNationalId = nationalId ? await encryptText(nationalId) : (athlete?.nationalIdEncrypted || 'e2ee:aXRtc3BvcnRfZW5j');
     const encPhone = phone ? await encryptText(phone) : (athlete?.phoneEncrypted || 'e2ee:aXRtc3BvcnRfZW5j');
 
-    const selectableCheck = selectedTeam;
     const effectiveTournamentId =
-      tournamentId || selectableCheck?.tournamentId || DEFAULT_TOURNAMENT_ID;
+      tournamentId || selectedTeam?.tournamentId || DEFAULT_TOURNAMENT_ID;
     const tourObj = tournaments.find((t) => t.id === effectiveTournamentId);
 
     const athleteData: Athlete = {
       id: isEditing ? athlete!.id : ('A_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)),
       tournamentId: effectiveTournamentId,
-      tournamentName: tourObj?.name || selectableCheck?.tournamentName || config?.tournamentName,
+      tournamentName: tourObj?.name || selectedTeam?.tournamentName || config?.tournamentName,
       name: name.trim(),
-      teamId: selectedTeam ? selectedTeam.id : 'T_DEFAULT',
-      teamName: selectedTeam ? selectedTeam.name : 'Đội Tự Do',
-      group: selectedTeam ? selectedTeam.group : 'Khối 10',
+      teamId: selectedTeam ? selectedTeam.id : '',
+      teamName: selectedTeam ? selectedTeam.name : unitLabel.trim() || 'Cá nhân (Tự do)',
+      isIndividual: !selectedTeam,
+      group: selectedTeam ? selectedTeam.group : customGroup || config?.customGroups?.[0] || 'Khối 10',
       sportId: effectiveSportId,
       categoryId: effectiveCategoryId || undefined,
       categoryName: catObj?.name || selectedTeam?.categoryName || athlete?.categoryName,
       jerseyNumber: Number(jerseyNumber) || 1,
-      position: position.trim() || 'Vận động viên',
+      position: position.trim() || (selectedTeam ? 'Vận động viên' : 'VĐV Cá nhân'),
       dateOfBirth: dateOfBirth || '2010-01-01',
       nationalIdEncrypted: encNationalId,
       phoneEncrypted: encPhone,
@@ -173,7 +219,7 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
       yellowCards: athlete?.yellowCards || 0,
       redCards: athlete?.redCards || 0,
       mvpCount: athlete?.mvpCount || 0,
-      isCaptain: athlete?.isCaptain,
+      isCaptain: selectedTeam ? athlete?.isCaptain : false,
     };
 
     setIsSubmitting(false);
@@ -236,7 +282,21 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
               <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Giải Đấu</label>
               <select
                 value={tournamentId}
-                onChange={(e) => setTournamentId(e.target.value)}
+                onChange={(e) => {
+                  const nextTour = e.target.value;
+                  setTournamentId(nextTour);
+                  const nextTeams = teams.filter(
+                    (t) =>
+                      matchesTournamentScope(t.tournamentId, nextTour) &&
+                      matchesSportScope(t.sportId, sportId)
+                  );
+                  if (nextTeams.length === 0) {
+                    setIsIndividual(true);
+                    setTeamId('');
+                  } else if (!nextTeams.some((t) => t.id === teamId) && !isIndividual) {
+                    setTeamId(nextTeams[0].id);
+                  }
+                }}
                 className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-sky-500 outline-none font-semibold"
               >
                 {tournaments.map((t) => (
@@ -258,9 +318,18 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
                     const nextSportId = e.target.value;
                     setSportId(nextSportId);
                     setCategoryId('');
-                    const nextTeams = teams.filter((t) => matchesSportScope(t.sportId, nextSportId));
-                    if (nextTeams.length > 0 && !nextTeams.some((t) => t.id === teamId)) {
-                      setTeamId(nextTeams[0].id);
+                    const nextTeams = teams.filter(
+                      (t) =>
+                        matchesTournamentScope(t.tournamentId, tournamentId) &&
+                        matchesSportScope(t.sportId, nextSportId)
+                    );
+                    if (nextTeams.length > 0 && !isIndividual) {
+                      if (!nextTeams.some((t) => t.id === teamId)) {
+                        setTeamId(nextTeams[0].id);
+                      }
+                    } else {
+                      setTeamId('');
+                      if (nextTeams.length === 0) setIsIndividual(true);
                     }
                   }}
                   className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-sky-500 outline-none"
@@ -277,7 +346,14 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
                 <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Nội Dung Thi Đấu</label>
                 <select
                   value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
+                  onChange={(e) => {
+                    const nextCat = e.target.value;
+                    setCategoryId(nextCat);
+                    if (isIndividualCategory(sportId, nextCat, orderedSports)) {
+                      setIsIndividual(true);
+                      setTeamId('');
+                    }
+                  }}
                   className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-sky-500 outline-none"
                 >
                   <option value="">Mặc định / Theo đội</option>
@@ -303,20 +379,54 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
             />
           </div>
 
+          {/* Individual Registration Toggle */}
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer text-xs">
+            <input
+              type="checkbox"
+              checked={effectiveIndividual}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setIsIndividual(checked);
+                if (checked) {
+                  setTeamId('');
+                } else {
+                  setTeamId(selectableTeams[0]?.id || '');
+                }
+              }}
+              className="mt-0.5 w-4 h-4 rounded text-sky-600 focus:ring-sky-500 cursor-pointer"
+            />
+            <div>
+              <span className="font-bold text-slate-800 dark:text-slate-100 block">
+                Thi đấu nội dung cá nhân (không bắt buộc nằm trong danh sách đội)
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Phù hợp cho nội dung Đơn nam/nữ (Cầu lông, Bóng bàn, Đá cầu, Cờ tướng, Cờ vua) hoặc VĐV đăng ký tự do.
+              </span>
+            </div>
+          </label>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Đội / Lớp Thi Đấu</label>
+              <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                {effectiveIndividual ? 'Thuộc Đội (Không bắt buộc)' : 'Đội / Lớp Thi Đấu'}
+              </label>
               <select
-                value={teamId}
+                value={effectiveIndividual ? '' : teamId}
                 onChange={(e) => {
                   const nextId = e.target.value;
                   setTeamId(nextId);
-                  const chosen = teams.find((t) => t.id === nextId);
-                  if (chosen?.sportId) setSportId(chosen.sportId);
-                  if (chosen?.categoryId) setCategoryId(chosen.categoryId);
+                  if (!nextId) {
+                    setIsIndividual(true);
+                  } else {
+                    setIsIndividual(false);
+                    const chosen = teams.find((t) => t.id === nextId);
+                    if (chosen?.sportId) setSportId(chosen.sportId);
+                    if (chosen?.categoryId) setCategoryId(chosen.categoryId);
+                  }
                 }}
                 className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-sky-500 outline-none"
               >
+                <option value="">-- Không thuộc đội (Thi đấu cá nhân) --</option>
                 {selectableTeams.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name} ({t.group})
@@ -326,17 +436,51 @@ export const AthleteModal: React.FC<AthleteModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Số Áo Thi Đấu</label>
+              <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Số Áo / SBD</label>
               <input
                 type="number"
                 min="0"
-                max="99"
+                max="999"
                 value={jerseyNumber}
                 onChange={(e) => setJerseyNumber(Number(e.target.value))}
                 className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-sky-500 outline-none font-mono"
               />
             </div>
           </div>
+
+          {effectiveIndividual && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Bảng / Khối</label>
+                <select
+                  value={customGroup}
+                  onChange={(e) => setCustomGroup(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-sky-500 outline-none"
+                >
+                  {(config?.customGroups && config.customGroups.length > 0
+                    ? config.customGroups
+                    : ['Khối 10', 'Khối 11', 'Khối 12']
+                  ).map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+                  Lớp / Đơn Vị Tham Khảo (Tùy chọn)
+                </label>
+                <input
+                  type="text"
+                  value={unitLabel}
+                  onChange={(e) => setUnitLabel(e.target.value)}
+                  placeholder="VD: 10A1 hoặc để trống"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm focus:ring-2 focus:ring-sky-500 outline-none"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>

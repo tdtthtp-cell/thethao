@@ -42,6 +42,7 @@ interface TournamentManagerModalProps {
   onSelectTournament: (tournamentId: string) => void;
   onSaveTournament: (tournament: Tournament) => void;
   onDeleteTournament: (tournamentId: string) => void;
+  onGoToTeamsSetup?: () => void;
 }
 
 export const TournamentManagerModal: React.FC<TournamentManagerModalProps> = ({
@@ -57,6 +58,7 @@ export const TournamentManagerModal: React.FC<TournamentManagerModalProps> = ({
   onSelectTournament,
   onSaveTournament,
   onDeleteTournament,
+  onGoToTeamsSetup,
 }) => {
   const isSuperAdmin = isSuperAdminUser(currentUser);
   const isAdmin = currentUser.role === 'admin';
@@ -65,7 +67,7 @@ export const TournamentManagerModal: React.FC<TournamentManagerModalProps> = ({
   const [mode, setMode] = useState<'list' | 'form'>('list');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string; showSetupHint?: boolean } | null>(null);
 
   const [name, setName] = useState('');
   const [year, setYear] = useState<number>(new Date().getFullYear());
@@ -172,7 +174,8 @@ export const TournamentManagerModal: React.FC<TournamentManagerModalProps> = ({
       type: 'success',
       text: editingId
         ? `Đã cập nhật thông tin giải "${saved.name}".`
-        : `Đã tạo mới giải "${saved.name}" và chuyển sang làm việc trên giải này.`,
+        : `Đã tạo mới giải "${saved.name}" (không tự động nạp đội cũ). Bạn có thể chọn đội gợi ý từ giải cũ, tạo đội mới hoặc nhập VĐV cá nhân trực tiếp.`,
+      showSetupHint: !editingId,
     });
     setMode('list');
   };
@@ -230,6 +233,18 @@ export const TournamentManagerModal: React.FC<TournamentManagerModalProps> = ({
               <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
             )}
             <span>{notice.text}</span>
+            {notice.showSetupHint && onGoToTeamsSetup && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onGoToTeamsSetup();
+                }}
+                className="ml-auto px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0 cursor-pointer transition"
+              >
+                Chọn đội gợi ý / Tạo đội →
+              </button>
+            )}
           </div>
         )}
 

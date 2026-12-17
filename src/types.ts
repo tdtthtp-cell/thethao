@@ -139,6 +139,7 @@ export interface Athlete {
   tournamentName?: string;
   teamId: string;
   teamName: string;
+  isIndividual?: boolean;
   sportId?: string;
   categoryId?: string;
   categoryName?: string;

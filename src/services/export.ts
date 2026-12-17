@@ -916,12 +916,16 @@ export function exportTeamAthletesToExcel(
   config?: TournamentConfig
 ) {
   const wb = XLSX.utils.book_new();
+  const isIndividualBucket = !team.id || team.id.startsWith('__INDIVIDUAL__');
 
   const teamAthletes = allAthletes
-    .filter(
-      (a) =>
-        a.teamId === team.id ||
-        a.teamName.trim().toLowerCase() === team.name.trim().toLowerCase()
+    .filter((a) =>
+      isIndividualBucket
+        ? Boolean(a.isIndividual || !a.teamId)
+        : a.teamId === team.id ||
+          (!a.isIndividual &&
+            Boolean(a.teamId) &&
+            a.teamName.trim().toLowerCase() === team.name.trim().toLowerCase())
     )
     .sort((a, b) => (a.jerseyNumber || 0) - (b.jerseyNumber || 0));
 
@@ -945,8 +949,8 @@ export function exportTeamAthletesToExcel(
     idx + 1,
     ath.name,
     ath.jerseyNumber,
-    team.name,
-    team.group || ath.group || '',
+    isIndividualBucket ? ath.teamName || 'Cá nhân (Tự do)' : team.name,
+    isIndividualBucket ? ath.group || '' : team.group || ath.group || '',
     ath.position || 'Vận động viên',
     ath.dateOfBirth || '',
     ath.status === 'approved'
@@ -958,7 +962,7 @@ export function exportTeamAthletesToExcel(
     ath.yellowCards || 0,
     ath.redCards || 0,
     ath.mvpCount || 0,
-    ath.isCaptain ? 'Đội trưởng' : '',
+    ath.isCaptain ? 'Đội trưởng' : ath.isIndividual || !ath.teamId ? 'Thi đấu cá nhân' : '',
   ]);
 
   const wsRoster = XLSX.utils.aoa_to_sheet([headers, ...rows]);
@@ -978,35 +982,49 @@ export function exportTeamAthletesToExcel(
     { wch: 18 }, // Ghi Chú
   ];
 
-  const sheetName = sanitizeSheetName(`VDV_${team.name}`, 'DanhSachVDV');
+  const sheetName = isIndividualBucket
+    ? 'VDV_CaNhan'
+    : sanitizeSheetName(`VDV_${team.name}`, 'DanhSachVDV');
   XLSX.utils.book_append_sheet(wb, wsRoster, sheetName);
 
-  // Sheet 2: Thông tin chi tiết đội bóng
-  const infoRows: (string | number)[][] = [
-    ['THÔNG TIN ĐỘI THI ĐẤU & DANH SÁCH VẬN ĐỘNG VIÊN'],
-    ['Đơn vị tổ chức:', config ? `${config.schoolName} - ${config.deptName}` : 'Ban Tổ Chức Hội Thao'],
-    ['Giải đấu:', config?.tournamentName || 'Hội Thao Học Sinh'],
-    ['Tên Đội / Lớp:', team.name],
-    ['Bảng / Khối:', team.group],
-    [
-      'Giới tính:',
-      team.gender === 'female' ? 'Nữ' : team.gender === 'mixed' ? 'Hỗn hợp' : 'Nam',
-    ],
-    ['GVCN / HLV phụ trách:', team.coachName || 'Chưa cập nhật'],
-    ['Tổng số VĐV đăng ký:', teamAthletes.length],
-    ['Ngày xuất danh sách:', new Date().toLocaleDateString('vi-VN')],
-  ];
+  // Sheet 2: Thông tin chi tiết đội bóng hoặc nhóm cá nhân
+  const infoRows: (string | number)[][] = isIndividualBucket
+    ? [
+        ['DANH SÁCH VẬN ĐỘNG VIÊN THI ĐẤU CÁ NHÂN (KHÔNG THUỘC ĐỘI)'],
+        ['Đơn vị tổ chức:', config ? `${config.schoolName} - ${config.deptName}` : 'Ban Tổ Chức Hội Thao'],
+        ['Giải đấu:', team.tournamentName || config?.tournamentName || 'Hội Thao Học Sinh'],
+        ['Hình thức:', 'Thi đấu cá nhân độc lập'],
+        ['Tổng số VĐV đăng ký:', teamAthletes.length],
+        ['Ngày xuất danh sách:', new Date().toLocaleDateString('vi-VN')],
+      ]
+    : [
+        ['THÔNG TIN ĐỘI THI ĐẤU & DANH SÁCH VẬN ĐỘNG VIÊN'],
+        ['Đơn vị tổ chức:', config ? `${config.schoolName} - ${config.deptName}` : 'Ban Tổ Chức Hội Thao'],
+        ['Giải đấu:', config?.tournamentName || 'Hội Thao Học Sinh'],
+        ['Tên Đội / Lớp:', team.name],
+        ['Bảng / Khối:', team.group],
+        [
+          'Giới tính:',
+          team.gender === 'female' ? 'Nữ' : team.gender === 'mixed' ? 'Hỗn hợp' : 'Nam',
+        ],
+        ['GVCN / HLV phụ trách:', team.coachName || 'Chưa cập nhật'],
+        ['Tổng số VĐV đăng ký:', teamAthletes.length],
+        ['Ngày xuất danh sách:', new Date().toLocaleDateString('vi-VN')],
+      ];
   const wsInfo = XLSX.utils.aoa_to_sheet(infoRows);
   wsInfo['!cols'] = [{ wch: 26 }, { wch: 50 }];
-  XLSX.utils.book_append_sheet(wb, wsInfo, 'ThongTinDoi');
+  XLSX.utils.book_append_sheet(wb, wsInfo, isIndividualBucket ? 'ThongTin' : 'ThongTinDoi');
 
   const safeFileName = team.name.replace(/[^a-zA-Z0-9_\u00C0-\u1EF9,-]/g, '_');
-  XLSX.writeFile(wb, `DanhSach_VDV_Doi_${safeFileName}.xlsx`);
+  XLSX.writeFile(
+    wb,
+    isIndividualBucket ? 'DanhSach_VDV_CaNhan.xlsx' : `DanhSach_VDV_Doi_${safeFileName}.xlsx`
+  );
 }
 
 /**
  * Export athlete rosters of all teams into a multi-sheet Excel workbook
- * (1 summary sheet + 1 dedicated sheet per team)
+ * (1 summary sheet + 1 dedicated sheet per team + VDV_CaNhan sheet if applicable)
  */
 export function exportAllTeamsAthletesToExcel(
   teams: Team[],
@@ -1039,7 +1057,7 @@ export function exportAllTeamsAthletesToExcel(
     idx + 1,
     ath.name,
     ath.jerseyNumber,
-    ath.teamName,
+    ath.teamName || 'Cá nhân (Tự do)',
     ath.group,
     ath.position || 'Vận động viên',
     ath.dateOfBirth || '',
@@ -1049,11 +1067,11 @@ export function exportAllTeamsAthletesToExcel(
       ? 'Chờ duyệt'
       : 'Cần bổ sung',
     ath.goalsOrPoints || 0,
-    ath.isCaptain ? 'Đội trưởng' : '',
+    ath.isCaptain ? 'Đội trưởng' : ath.isIndividual || !ath.teamId ? 'Thi đấu cá nhân' : '',
   ]);
 
   const wsSummary = XLSX.utils.aoa_to_sheet([
-    [config?.tournamentName || 'DANH SÁCH VẬN ĐỘNG VIÊN CÁC ĐỘI'],
+    [config?.tournamentName || 'DANH SÁCH VẬN ĐỘNG VIÊN'],
     [
       `Đơn vị: ${config?.schoolName || ''} - ${config?.deptName || ''} | Ngày xuất: ${new Date().toLocaleDateString('vi-VN')}`,
     ],
@@ -1083,7 +1101,9 @@ export function exportAllTeamsAthletesToExcel(
       .filter(
         (a) =>
           a.teamId === team.id ||
-          a.teamName.trim().toLowerCase() === team.name.trim().toLowerCase()
+          (!a.isIndividual &&
+            Boolean(a.teamId) &&
+            a.teamName.trim().toLowerCase() === team.name.trim().toLowerCase())
       )
       .sort((a, b) => (a.jerseyNumber || 0) - (b.jerseyNumber || 0));
 
@@ -1139,7 +1159,57 @@ export function exportAllTeamsAthletesToExcel(
     XLSX.utils.book_append_sheet(wb, wsTeam, candidateName);
   });
 
+  // 3. Tạo thêm sheet riêng cho VĐV thi đấu cá nhân (không thuộc đội) nếu có
+  const individualAthletes = allAthletes
+    .filter((a) => Boolean(a.isIndividual || !a.teamId))
+    .sort((a, b) => (a.jerseyNumber || 0) - (b.jerseyNumber || 0));
+
+  if (individualAthletes.length > 0) {
+    const indHeaders = [
+      'STT',
+      'Họ Và Tên Vận Động Viên',
+      'Số Áo',
+      'Đơn Vị / Lớp Tham Khảo',
+      'Bảng / Khối',
+      'Nội Dung Thi Đấu',
+      'Ngày Sinh (YYYY-MM-DD)',
+      'Trạng Thái Hồ Sơ',
+      'Điểm / Thành Tích',
+      'Ghi Chú',
+    ];
+    const indRows: (string | number)[][] = individualAthletes.map((ath, idx) => [
+      idx + 1,
+      ath.name,
+      ath.jerseyNumber,
+      ath.teamName || 'Cá nhân (Tự do)',
+      ath.group || '',
+      ath.categoryName || ath.sportId || '',
+      ath.dateOfBirth || '',
+      ath.status === 'approved'
+        ? 'Đã duyệt'
+        : ath.status === 'pending'
+        ? 'Chờ duyệt'
+        : 'Cần bổ sung',
+      ath.goalsOrPoints || 0,
+      'Thi đấu cá nhân',
+    ]);
+    const wsInd = XLSX.utils.aoa_to_sheet([indHeaders, ...indRows]);
+    wsInd['!cols'] = [
+      { wch: 6 },
+      { wch: 28 },
+      { wch: 10 },
+      { wch: 22 },
+      { wch: 18 },
+      { wch: 22 },
+      { wch: 20 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 18 },
+    ];
+    XLSX.utils.book_append_sheet(wb, wsInd, 'VDV_CaNhan');
+  }
+
   const dateStr = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(wb, `DanhSach_VDV_TheoTungDoi_${dateStr}.xlsx`);
+  XLSX.writeFile(wb, `DanhSach_VDV_${dateStr}.xlsx`);
 }
 

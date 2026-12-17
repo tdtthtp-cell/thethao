@@ -1383,16 +1383,22 @@ export default function App() {
 
     const { authorName, nowFormatted } = getAuthorStamp();
     const isExisting = athletes.some((a) => a.id === ath.id);
-    const linkedTeam = teams.find(
-      (t) =>
-        t.id === ath.teamId ||
-        (ath.teamName && t.name.toLowerCase() === ath.teamName.toLowerCase())
-    );
+    const isIndividualAth = Boolean(ath.isIndividual || !ath.teamId || ath.teamId.trim() === '');
+    const linkedTeam = !isIndividualAth
+      ? teams.find(
+          (t) =>
+            t.id === ath.teamId ||
+            (ath.teamName && t.name.toLowerCase() === ath.teamName.toLowerCase())
+        )
+      : undefined;
     const { tournamentId: targetTourId, tournamentName: targetTourName } = resolveTargetTournament(
       ath.tournamentId || linkedTeam?.tournamentId
     );
     const stampedAthlete: Athlete = {
       ...ath,
+      isIndividual: isIndividualAth,
+      teamId: isIndividualAth ? '' : ath.teamId,
+      teamName: isIndividualAth ? ath.teamName || 'Cá nhân (Tự do)' : ath.teamName,
       tournamentId: targetTourId,
       tournamentName: ath.tournamentName || linkedTeam?.tournamentName || targetTourName,
       createdBy: ath.createdBy || authorName,
@@ -1417,7 +1423,9 @@ export default function App() {
         id: 'N_' + Date.now(),
         type: 'system',
         title: 'Đã lưu vận động viên vào CSDL',
-        message: `VĐV ${stampedAthlete.name} (#${stampedAthlete.jerseyNumber} - ${stampedAthlete.teamName}) đã được đồng bộ vào cơ sở dữ liệu đám mây.`,
+        message: `VĐV ${stampedAthlete.name} (#${stampedAthlete.jerseyNumber} - ${
+          isIndividualAth ? 'Cá nhân' : stampedAthlete.teamName
+        }) đã được đồng bộ vào cơ sở dữ liệu đám mây.`,
         timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
         read: false,
       };
@@ -1431,9 +1439,15 @@ export default function App() {
     logAuditAction(
       isExisting ? 'update' : 'create',
       'athlete',
-      `${stampedAthlete.name} (#${stampedAthlete.jerseyNumber} - ${stampedAthlete.teamName})`,
+      `${stampedAthlete.name} (#${stampedAthlete.jerseyNumber} - ${
+        isIndividualAth ? `Cá nhân: ${stampedAthlete.teamName}` : stampedAthlete.teamName
+      })`,
       isExisting
-        ? `Cập nhật thông tin VĐV ${stampedAthlete.name} (Đội ${stampedAthlete.teamName})`
+        ? `Cập nhật thông tin VĐV ${stampedAthlete.name} (${
+            isIndividualAth ? 'Thi đấu cá nhân' : `Đội ${stampedAthlete.teamName}`
+          })`
+        : isIndividualAth
+        ? `Đăng ký mới VĐV thi đấu cá nhân: ${stampedAthlete.name}`
         : `Đăng ký mới VĐV ${stampedAthlete.name} vào đội ${stampedAthlete.teamName}`
     );
   };
@@ -1674,6 +1688,9 @@ export default function App() {
     const discoveredGroups = new Set<string>();
 
     incomingAthletes.forEach((ath) => {
+      // Do NOT auto-create Team entries for standalone individual athletes
+      if (ath.isIndividual || !ath.teamId || ath.teamId.trim() === '') return;
+
       const tName = ath.teamName?.trim();
       if (tName && !existingTeamNames.has(tName.toLowerCase()) && !existingTeamIds.has(ath.teamId)) {
         existingTeamNames.add(tName.toLowerCase());
@@ -1739,15 +1756,20 @@ export default function App() {
 
     // Stamp incoming athletes with author signature & tournament/sport/category scope
     const stampedIncomingAthletes = incomingAthletes.map((a) => {
-      const matchedTeam =
-        scopedExistingTeams.find(
-          (t) => t.id === a.teamId || t.name.toLowerCase() === (a.teamName || '').toLowerCase()
-        ) ||
-        newTeamsToCreate.find(
-          (t) => t.id === a.teamId || t.name.toLowerCase() === (a.teamName || '').toLowerCase()
-        );
+      const isInd = Boolean(a.isIndividual || !a.teamId || a.teamId.trim() === '');
+      const matchedTeam = !isInd
+        ? scopedExistingTeams.find(
+            (t) => t.id === a.teamId || t.name.toLowerCase() === (a.teamName || '').toLowerCase()
+          ) ||
+          newTeamsToCreate.find(
+            (t) => t.id === a.teamId || t.name.toLowerCase() === (a.teamName || '').toLowerCase()
+          )
+        : undefined;
       return {
         ...a,
+        isIndividual: isInd,
+        teamId: isInd ? '' : a.teamId,
+        teamName: isInd ? a.teamName || 'Cá nhân (Tự do)' : a.teamName,
         tournamentId: a.tournamentId || matchedTeam?.tournamentId || defaultTourId,
         tournamentName: a.tournamentName || matchedTeam?.tournamentName || defaultTourName,
         sportId:
@@ -1782,17 +1804,37 @@ export default function App() {
       const otherTourAthletes = athletes.filter((a) => !oldIdSet.has(a.id));
       finalAthletes = [...otherTourAthletes, ...stampedIncomingAthletes];
     } else if (cleanMode === 'target_teams') {
-      const importedTeamNames = new Set(
-        stampedIncomingAthletes.map((a) => (a.teamName || '').trim().toLowerCase())
+      const nonEmptyTeamIds = new Set(
+        stampedIncomingAthletes
+          .filter((a) => !a.isIndividual && a.teamId && a.teamId.trim() !== '')
+          .map((a) => a.teamId)
       );
-      const importedTeamIds = new Set(stampedIncomingAthletes.map((a) => a.teamId));
+      const nonEmptyTeamNames = new Set(
+        stampedIncomingAthletes
+          .filter((a) => !a.isIndividual && a.teamId && a.teamId.trim() !== '')
+          .map((a) => (a.teamName || '').trim().toLowerCase())
+          .filter(Boolean)
+      );
+      const importedIndividualScopes = new Set(
+        stampedIncomingAthletes
+          .filter((a) => a.isIndividual || !a.teamId || a.teamId.trim() === '')
+          .map((a) => `${a.tournamentId || ''}__${a.sportId || ''}__${a.categoryId || ''}`)
+      );
 
-      const athletesToDelete = athletes.filter(
-        (a) =>
-          matchesTournamentScope(getEffectiveAthleteScope(a, teams).tournamentId, config.activeTournamentId) &&
-          (importedTeamIds.has(a.teamId) ||
-            importedTeamNames.has((a.teamName || '').trim().toLowerCase()))
-      );
+      const athletesToDelete = athletes.filter((a) => {
+        const sc = getEffectiveAthleteScope(a, teams);
+        if (!matchesTournamentScope(sc.tournamentId, config.activeTournamentId)) return false;
+        const isInd = Boolean(a.isIndividual || !a.teamId || a.teamId.trim() === '');
+        if (isInd) {
+          return importedIndividualScopes.has(
+            `${sc.tournamentId || ''}__${sc.sportId || ''}__${sc.categoryId || ''}`
+          );
+        }
+        return (
+          nonEmptyTeamIds.has(a.teamId) ||
+          nonEmptyTeamNames.has((a.teamName || '').trim().toLowerCase())
+        );
+      });
       const toDeleteIds = athletesToDelete.map((a) => a.id);
       if (toDeleteIds.length > 0) {
         deleteMultipleAthletesFromFirestore(toDeleteIds).catch((err) =>
@@ -2565,15 +2607,17 @@ export default function App() {
             onApproveMultipleAthletes={handleApproveMultipleAthletes}
             onImportMultipleAthletes={handleImportMultipleAthletes}
             onAddAthleteForTeam={(team) => {
+              const isIndTeam = !team.id || team.id.startsWith('__INDIVIDUAL__');
               const { tournamentId: teamTourId, tournamentName: teamTourName } = resolveTargetTournament(
                 team.tournamentId
               );
               setEditingAthlete({
                 id: '',
                 name: '',
-                teamId: team.id,
-                teamName: team.name,
-                group: team.group,
+                isIndividual: isIndTeam,
+                teamId: isIndTeam ? '' : team.id,
+                teamName: isIndTeam ? '' : team.name,
+                group: isIndTeam ? config.customGroups?.[0] || 'Khối 10' : team.group,
                 tournamentId: teamTourId,
                 tournamentName: team.tournamentName || teamTourName,
                 sportId:
@@ -2964,6 +3008,7 @@ export default function App() {
         onSelectTournament={handleSelectTournament}
         onSaveTournament={handleSaveTournament}
         onDeleteTournament={handleDeleteTournament}
+        onGoToTeamsSetup={() => setActiveTab('teams')}
       />
     </div>
   );

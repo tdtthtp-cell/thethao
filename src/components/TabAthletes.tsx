@@ -35,6 +35,7 @@ import { Athlete, Sport, Team, Tournament, TournamentConfig, UserProfile } from 
 import {
   DEFAULT_TOURNAMENT_ID,
   getEffectiveAthleteScope,
+  isIndividualCategory,
   matchesCategoryScope,
   matchesSportScope,
   matchesTournamentScope,
@@ -214,9 +215,14 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
     });
   }, [athletes, teams, tournamentFilter, sportFilter, categoryFilter, activeFilterSport]);
 
+  const scopedIndividualCount = useMemo(
+    () => scopedAthletes.filter((a) => Boolean(a.isIndividual || !a.teamId || a.teamId.trim() === '')).length,
+    [scopedAthletes]
+  );
+
   // Reset selected team filter if current sport/category excludes the previously selected team
   useEffect(() => {
-    if (selectedTeamFilter === 'ALL') return;
+    if (selectedTeamFilter === 'ALL' || selectedTeamFilter === '__INDIVIDUAL__') return;
     const stillVisible = scopedTeams.some(
       (t) =>
         t.id === selectedTeamFilter ||
@@ -235,10 +241,14 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
         a.jerseyNumber.toString().includes(searchQuery);
 
       const matchGroup = selectedGroup === 'ALL' || a.group === selectedGroup;
+      const isAthIndividual = Boolean(a.isIndividual || !a.teamId || a.teamId.trim() === '');
       const matchTeam =
         selectedTeamFilter === 'ALL' ||
-        a.teamId === selectedTeamFilter ||
-        a.teamName.toLowerCase() === selectedTeamFilter.toLowerCase();
+        (selectedTeamFilter === '__INDIVIDUAL__'
+          ? isAthIndividual
+          : !isAthIndividual &&
+            (a.teamId === selectedTeamFilter ||
+              a.teamName.toLowerCase() === selectedTeamFilter.toLowerCase()));
       const matchStatus = selectedStatus === 'ALL' || a.status === selectedStatus;
 
       return matchSearch && matchGroup && matchTeam && matchStatus;
@@ -297,41 +307,63 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
     const map: Record<string, { team: Team; list: Athlete[] }> = {};
 
     // Initialize all scoped teams that match selectedGroup or selectedTeamFilter
-    scopedTeams.forEach((t) => {
-      if (selectedGroup !== 'ALL' && t.group !== selectedGroup) return;
-      if (
-        selectedTeamFilter !== 'ALL' &&
-        t.id !== selectedTeamFilter &&
-        t.name.toLowerCase() !== selectedTeamFilter.toLowerCase()
-      ) {
-        return;
-      }
-      map[t.id] = { team: t, list: [] };
-    });
+    if (selectedTeamFilter !== '__INDIVIDUAL__') {
+      scopedTeams.forEach((t) => {
+        if (selectedGroup !== 'ALL' && t.group !== selectedGroup) return;
+        if (
+          selectedTeamFilter !== 'ALL' &&
+          t.id !== selectedTeamFilter &&
+          t.name.toLowerCase() !== selectedTeamFilter.toLowerCase()
+        ) {
+          return;
+        }
+        map[t.id] = { team: t, list: [] };
+      });
+    }
 
-    // Populate filtered athletes
+    // Populate filtered athletes (supporting standalone individual athletes without a Team)
     filteredAthletes.forEach((ath) => {
-      if (!map[ath.teamId]) {
-        map[ath.teamId] = {
-          team: {
-            id: ath.teamId,
-            tournamentId: ath.tournamentId,
-            tournamentName: ath.tournamentName,
-            name: ath.teamName,
-            group: ath.group,
-            color: '#0284c7',
-            sportId: ath.sportId,
-            categoryId: ath.categoryId,
-            categoryName: ath.categoryName,
-          },
+      const isInd = Boolean(ath.isIndividual || !ath.teamId || ath.teamId.trim() === '');
+      const sc = getEffectiveAthleteScope(ath, teams);
+      const tid = sc.tournamentId && sc.tournamentId.trim() !== '' ? sc.tournamentId : DEFAULT_TOURNAMENT_ID;
+      const sid = sc.sportId && sc.sportId.trim() !== '' ? sc.sportId : 'volleyball';
+      const cid = sc.categoryId || (sc.gender ? `gender_${sc.gender}` : '__GENERAL__');
+      const bucketKey = isInd ? `__INDIVIDUAL__${tid}__${sid}__${cid}` : ath.teamId;
+
+      if (!map[bucketKey]) {
+        map[bucketKey] = {
+          team: isInd
+            ? {
+                id: bucketKey,
+                tournamentId: tid,
+                tournamentName: ath.tournamentName,
+                name: 'VĐV Cá Nhân (Không thuộc đội)',
+                group: 'Thi đấu cá nhân',
+                color: '#0ea5e9',
+                sportId: sid,
+                categoryId: sc.categoryId || ath.categoryId,
+                categoryName: ath.categoryName,
+                gender: sc.gender,
+              }
+            : {
+                id: ath.teamId,
+                tournamentId: ath.tournamentId,
+                tournamentName: ath.tournamentName,
+                name: ath.teamName,
+                group: ath.group,
+                color: '#0284c7',
+                sportId: ath.sportId,
+                categoryId: ath.categoryId,
+                categoryName: ath.categoryName,
+              },
           list: [],
         };
       }
-      map[ath.teamId].list.push(ath);
+      map[bucketKey].list.push(ath);
     });
 
     return map;
-  }, [scopedTeams, filteredAthletes, selectedGroup, selectedTeamFilter]);
+  }, [scopedTeams, filteredAthletes, selectedGroup, selectedTeamFilter, teams]);
 
   // Hierarchical grouping for by_team mode: Giải đấu -> Môn thi đấu -> Nội dung -> Đội
   const hierarchyByTeam = useMemo(() => {
@@ -680,13 +712,13 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold border border-indigo-200 dark:border-indigo-800 mb-1.5">
             <Users className="w-3.5 h-3.5" />
-            <span>Tên các vận động viên cụ thể trong 1 đội</span>
+            <span>Hồ sơ VĐV theo Đội hoặc Cá nhân</span>
           </div>
           <h2 className="text-base sm:text-lg md:text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-            <span>Danh Sách Vận Động Viên (Trong Đội)</span>
+            <span>Danh Sách Vận Động Viên</span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-            <strong>Danh sách VĐV:</strong> tên các vận động viên cụ thể trong 1 đội bóng (10A1, 10A2...). <strong>Danh sách đội:</strong> tên các đội thi đấu trong giải đấu.
+            Quản lý VĐV theo <strong>Đội thi đấu</strong> hoặc nhập trực tiếp VĐV thi đấu <strong>nội dung cá nhân</strong> (không bắt buộc nằm trong danh sách đội).
           </p>
         </div>
 
@@ -731,6 +763,21 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
           <button
             type="button"
             onClick={() => {
+              if (selectedTeamFilter === '__INDIVIDUAL__') {
+                exportTeamAthletesToExcel(
+                  {
+                    id: '__INDIVIDUAL__',
+                    name: 'VĐV Cá Nhân',
+                    group: 'Thi đấu cá nhân',
+                    color: '#0ea5e9',
+                    sportId: sportFilter !== 'ALL' ? sportFilter : undefined,
+                    categoryId: categoryFilter !== 'ALL' ? categoryFilter : undefined,
+                  },
+                  filteredAthletes,
+                  config
+                );
+                return;
+              }
               const targetTeam =
                 scopedTeams.find(
                   (t) =>
@@ -750,14 +797,20 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
             }}
             className="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
             title={
-              selectedTeamFilter !== 'ALL'
+              selectedTeamFilter === '__INDIVIDUAL__'
+                ? 'Xuất danh sách VĐV cá nhân ra file Excel (.xlsx)'
+                : selectedTeamFilter !== 'ALL'
                 ? 'Xuất danh sách VĐV của đội đang chọn ra file Excel (.xlsx)'
-                : 'Xuất danh sách VĐV của từng đội ra file Excel (mỗi đội 1 Sheet)'
+                : 'Xuất danh sách VĐV của từng đội & cá nhân ra file Excel'
             }
           >
             <Download className="w-4 h-4" />
             <span>
-              {selectedTeamFilter !== 'ALL' ? 'Xuất Excel Đội Này' : 'Xuất VĐV Các Đội (.xlsx)'}
+              {selectedTeamFilter === '__INDIVIDUAL__'
+                ? 'Xuất Excel Cá Nhân'
+                : selectedTeamFilter !== 'ALL'
+                ? 'Xuất Excel Đội Này'
+                : 'Xuất Excel VĐV (.xlsx)'}
             </span>
           </button>
 
@@ -768,15 +821,25 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
               const targetTeam =
                 scopedTeams.find((t) => t.id === selectedTeamFilter) ||
                 teams.find((t) => t.id === selectedTeamFilter);
+              const useIndividualTemplate =
+                selectedTeamFilter === '__INDIVIDUAL__' ||
+                isIndividualCategory(sportFilter, categoryFilter, orderedSports) ||
+                scopedTeams.length === 0;
               downloadAthleteImportTemplateExcel(
-                targetTeam?.name || scopedTeams[0]?.name || teams[0]?.name || '10A1'
+                targetTeam?.name || scopedTeams[0]?.name || '10A1',
+                useIndividualTemplate
               );
             }}
             className="px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-slate-200 dark:border-slate-700"
-            title="Tải cấu trúc file mẫu danh sách vận động viên trong 1 đội (.xlsx)"
+            title="Tải file Excel mẫu nhập danh sách VĐV"
           >
             <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span>Mẫu VĐV Đội (.xlsx)</span>
+            <span>
+              {selectedTeamFilter === '__INDIVIDUAL__' ||
+              isIndividualCategory(sportFilter, categoryFilter, orderedSports)
+                ? 'Mẫu VĐV Cá Nhân (.xlsx)'
+                : 'Mẫu VĐV (.xlsx)'}
+            </span>
           </button>
 
           {canRegister ? (
@@ -942,13 +1005,20 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
         {/* Team / Class Filter */}
         <div className="flex items-center gap-1.5 text-xs text-slate-500">
           <Shield className="w-3.5 h-3.5 text-slate-400" />
-          <span>Đội / Lớp:</span>
+          <span>Đội / Nhóm:</span>
           <select
             value={selectedTeamFilter}
             onChange={(e) => setSelectedTeamFilter(e.target.value)}
-            className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-semibold max-w-[170px]"
+            className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-semibold max-w-[200px]"
           >
-            <option value="ALL">Tất cả đội ({scopedTeams.length})</option>
+            <option value="ALL">
+              Tất cả ({scopedTeams.length} đội{scopedIndividualCount > 0 ? ` + ${scopedIndividualCount} cá nhân` : ''})
+            </option>
+            {(scopedIndividualCount > 0 || isIndividualCategory(sportFilter, categoryFilter, orderedSports)) && (
+              <option value="__INDIVIDUAL__">
+                🏃 VĐV Cá nhân - Không thuộc đội ({scopedIndividualCount})
+              </option>
+            )}
             {scopedTeams.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name} ({t.group})
@@ -1058,9 +1128,9 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
       </div>
 
       {/* Quick Team Chips Bar (when in by_team mode) */}
-      {viewMode === 'by_team' && scopedTeams.length > 0 && (
+      {viewMode === 'by_team' && (scopedTeams.length > 0 || scopedIndividualCount > 0) && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs no-scrollbar">
-          <span className="text-slate-400 text-[11px] font-semibold shrink-0">Chọn nhanh đội:</span>
+          <span className="text-slate-400 text-[11px] font-semibold shrink-0">Lọc nhanh:</span>
           <button
             type="button"
             onClick={() => setSelectedTeamFilter('ALL')}
@@ -1070,11 +1140,41 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
             }`}
           >
-            Tất cả ({scopedTeams.length} đội)
+            Tất cả ({scopedTeams.length} đội{scopedIndividualCount > 0 ? ` · ${scopedIndividualCount} cá nhân` : ''})
           </button>
+          {scopedIndividualCount > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedTeamFilter(
+                  selectedTeamFilter === '__INDIVIDUAL__' ? 'ALL' : '__INDIVIDUAL__'
+                )
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold shrink-0 transition cursor-pointer ${
+                selectedTeamFilter === '__INDIVIDUAL__'
+                  ? 'bg-sky-600 text-white shadow-2xs'
+                  : 'bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 hover:border-sky-400'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full shrink-0 bg-sky-500" />
+              <span>VĐV Cá nhân</span>
+              <span
+                className={`text-[10px] px-1 py-0.2 rounded font-mono tabular-nums ${
+                  selectedTeamFilter === '__INDIVIDUAL__'
+                    ? 'bg-sky-700 text-sky-100'
+                    : 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-300'
+                }`}
+              >
+                {scopedIndividualCount}
+              </span>
+            </button>
+          )}
           {scopedTeams.map((t) => {
             const count = scopedAthletes.filter(
-              (a) => a.teamId === t.id || a.teamName.toLowerCase() === t.name.toLowerCase()
+              (a) =>
+                !a.isIndividual &&
+                Boolean(a.teamId) &&
+                (a.teamId === t.id || a.teamName.toLowerCase() === t.name.toLowerCase())
             ).length;
             const isSelected = selectedTeamFilter === t.id;
             return (
@@ -1109,10 +1209,14 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
       {/* Active Filter Tags */}
       {selectedTeamFilter !== 'ALL' && viewMode !== 'by_team' && (
         <div className="flex items-center gap-2 text-xs">
-          <span className="text-slate-500">Đang lọc theo đội:</span>
+          <span className="text-slate-500">Đang lọc theo:</span>
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-sky-50 dark:bg-sky-950 text-sky-700 dark:text-sky-300 font-bold border border-sky-200 dark:border-sky-800">
             <Shield className="w-3 h-3" />
-            <span>{teams.find((t) => t.id === selectedTeamFilter)?.name || selectedTeamFilter}</span>
+            <span>
+              {selectedTeamFilter === '__INDIVIDUAL__'
+                ? 'VĐV Cá nhân (Không thuộc đội)'
+                : teams.find((t) => t.id === selectedTeamFilter)?.name || selectedTeamFilter}
+            </span>
             <button
               onClick={() => setSelectedTeamFilter('ALL')}
               className="hover:text-rose-600 transition ml-1 cursor-pointer"
@@ -1127,18 +1231,47 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
       {viewMode === 'by_team' && (
         <div className="space-y-6">
           {hierarchyByTeam.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-12 text-center text-slate-400 text-xs">
-              <Users className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
-              <p className="font-bold text-slate-700 dark:text-slate-200 text-xs">Không có đội nào phù hợp bộ lọc</p>
-              {onNavigateToTeams && (
-                <button
-                  type="button"
-                  onClick={onNavigateToTeams}
-                  className="mt-3 text-xs font-bold text-sky-600 hover:underline cursor-pointer"
-                >
-                  ← Đến trang Quản lý Danh Sách Đội (10A1, 10A2...)
-                </button>
-              )}
+            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-10 text-center text-slate-400 text-xs space-y-3">
+              <Users className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+              <div className="space-y-1">
+                <p className="font-bold text-slate-700 dark:text-slate-200 text-xs">
+                  Chưa có đội hoặc vận động viên nào trong phạm vi này
+                </p>
+                <p className="text-[11px] text-slate-400 max-w-md mx-auto">
+                  Với nội dung cá nhân, bạn có thể nhập/đăng ký VĐV trực tiếp mà không cần tạo đội trước; hoặc vào Quản lý Đội để chọn đội gợi ý / tạo đội mới.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {canRegister && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onOpenAddAthlete}
+                      className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Đăng Ký VĐV Cá Nhân / Đội</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenExcelImport()}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Nhập VĐV Excel</span>
+                    </button>
+                  </>
+                )}
+                {onNavigateToTeams && (
+                  <button
+                    type="button"
+                    onClick={onNavigateToTeams}
+                    className="px-3.5 py-2 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 rounded-xl text-xs font-bold transition cursor-pointer"
+                  >
+                    ← Đến trang Quản lý Đội Thi Đấu
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             hierarchyByTeam.map((tBucket) => (
@@ -1175,11 +1308,23 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                             </span>
                           </div>
                           <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
-                            {cBucket.teams.length} đội · {cBucket.athleteCount} VĐV
+                            {(() => {
+                              const realTeamCount = cBucket.teams.filter(
+                                (tb) => !tb.team.id.startsWith('__INDIVIDUAL__')
+                              ).length;
+                              const hasInd = cBucket.teams.some((tb) =>
+                                tb.team.id.startsWith('__INDIVIDUAL__')
+                              );
+                              if (realTeamCount === 0 && hasInd) {
+                                return `Thi đấu cá nhân · ${cBucket.athleteCount} VĐV`;
+                              }
+                              return `${realTeamCount} đội${hasInd ? ' + VĐV cá nhân' : ''} · ${cBucket.athleteCount} VĐV`;
+                            })()}
                           </span>
                         </div>
 
                         {cBucket.teams.map(({ team, list }) => {
+              const isIndividualCard = team.id.startsWith('__INDIVIDUAL__');
               const isCollapsed = !!collapsedTeams[team.id];
               const approvedCount = list.filter((a) => a.status === 'approved').length;
               const pendingCount = list.filter((a) => a.status === 'pending').length;
@@ -1189,7 +1334,11 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
               return (
                 <div
                   key={team.id}
-                  className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-2xs overflow-hidden transition-all"
+                  className={`bg-white dark:bg-slate-900 rounded-3xl border shadow-2xs overflow-hidden transition-all ${
+                    isIndividualCard
+                      ? 'border-sky-200 dark:border-sky-800/80'
+                      : 'border-slate-200/80 dark:border-slate-800'
+                  }`}
                 >
                   {/* Team Card Header */}
                   <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/60 border-b border-slate-100 dark:border-slate-800/80">
@@ -1198,7 +1347,7 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                         type="button"
                         onClick={() => handleToggleTeamCollapse(team.id)}
                         className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition cursor-pointer"
-                        title={isCollapsed ? 'Mở rộng đội' : 'Thu gọn đội'}
+                        title={isCollapsed ? 'Mở rộng' : 'Thu gọn'}
                       >
                         {isCollapsed ? (
                           <ChevronRight className="w-4 h-4" />
@@ -1213,7 +1362,7 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                           checked={allTeamAthSelected}
                           onChange={() => handleToggleTeamAthletesSelect(teamAthIds)}
                           className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                          title="Chọn tất cả VĐV trong đội này"
+                          title="Chọn tất cả VĐV trong danh sách này"
                         />
                       )}
 
@@ -1223,13 +1372,19 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                       />
 
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <h3 className="font-extrabold text-base text-slate-900 dark:text-white tracking-tight">
                             {team.name}
                           </h3>
-                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            · {team.group}
-                          </span>
+                          {isIndividualCard ? (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                              Không cần lập đội
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                              · {team.group}
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
                           <span><strong>{list.length}</strong> VĐV</span>
@@ -1252,7 +1407,7 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                         type="button"
                         onClick={() => exportTeamAthletesToExcel(team, list, config)}
                         className="px-2.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/60 border border-sky-200/80 dark:border-sky-800 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                        title={`Xuất danh sách VĐV của đội ${team.name} ra file Excel (.xlsx)`}
+                        title={`Xuất danh sách ${team.name} ra file Excel (.xlsx)`}
                       >
                         <Download className="w-3.5 h-3.5" />
                         <span className="hidden sm:inline">Xuất Excel</span>
@@ -1261,7 +1416,9 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                       {canRegister ? (
                         <button
                           type="button"
-                          onClick={() => handleOpenExcelImport(team.id)}
+                          onClick={() =>
+                            handleOpenExcelImport(isIndividualCard ? '__INDIVIDUAL__' : team.id)
+                          }
                           className="px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200/80 dark:border-emerald-800 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
                           title={`Nhập danh sách VĐV cho ${team.name} từ file Excel`}
                         >
@@ -1285,7 +1442,16 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                         onClick={() => {
                           if (canRegister) {
                             if (onAddAthleteForTeam) {
-                              onAddAthleteForTeam(team);
+                              onAddAthleteForTeam(
+                                isIndividualCard
+                                  ? {
+                                      ...team,
+                                      id: '',
+                                      name: '',
+                                      group: config.customGroups?.[0] || 'Khối 10',
+                                    }
+                                  : team
+                              );
                             } else {
                               onOpenAddAthlete();
                             }
@@ -1296,7 +1462,7 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                         className="px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/80 dark:border-indigo-800 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>Thêm VĐV</span>
+                        <span>{isIndividualCard ? 'Thêm VĐV Cá Nhân' : 'Thêm VĐV'}</span>
                       </button>
                     </div>
                   </div>
@@ -1364,7 +1530,18 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                                         </span>
                                       )}
                                     </div>
-                                    <div className="text-[10px] text-slate-400">Sinh: {ath.dateOfBirth}</div>
+                                    <div className="text-[10px] text-slate-400">
+                                      Sinh: {ath.dateOfBirth}
+                                      {isIndividualCard && (
+                                        <>
+                                          {' '}·{' '}
+                                          <span className="font-semibold text-sky-600 dark:text-sky-400">
+                                            {ath.teamName || 'Tự do'}
+                                          </span>{' '}
+                                          ({ath.group || 'Chung'})
+                                        </>
+                                      )}
+                                    </div>
                                     {ath.lastUpdatedBy && (
                                       <div className="text-[9px] text-slate-400 dark:text-slate-500 font-normal">
                                         Bởi: {ath.lastUpdatedBy}
@@ -1645,8 +1822,13 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                                 </td>
                                 <td className="p-3">
                                   <span className="font-bold text-slate-800 dark:text-slate-200">
-                                    {ath.teamName}
+                                    {ath.teamName || 'Cá nhân (Tự do)'}
                                   </span>
+                                  {(ath.isIndividual || !ath.teamId) && (
+                                    <span className="ml-1.5 px-1.5 py-0.2 rounded text-[9px] font-bold bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                                      Cá nhân
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="p-3 text-slate-600 dark:text-slate-300">{ath.position}</td>
                                 <td className="p-3">
@@ -1780,18 +1962,28 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                           Chưa có vận động viên nào trong danh sách
                         </p>
                         <p className="text-slate-400 text-[11px]">
-                          Vui lòng nhấn nút <strong>"Nhập VĐV Excel"</strong> hoặc <strong>"Đăng Ký VĐV"</strong> phía trên để thêm vận động viên vào đội. Hoặc chuyển sang tab <strong>Danh Sách Đội</strong> để tạo các lớp/đội trước.
+                          Nhấn <strong>"Nhập VĐV Excel"</strong> hoặc <strong>"Đăng Ký VĐV"</strong> để thêm VĐV vào đội hoặc đăng ký VĐV thi đấu cá nhân (không bắt buộc thuộc đội). Hoặc vào <strong>Danh Sách Đội</strong> để chọn/tạo đội mới.
                         </p>
                         <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
                           {canRegister ? (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenExcelImport()}
-                              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
-                            >
-                              <FileSpreadsheet className="w-3.5 h-3.5" />
-                              <span>Nhập VĐV Từ File Excel</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={onOpenAddAthlete}
+                                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                              >
+                                <UserPlus className="w-3.5 h-3.5" />
+                                <span>Đăng Ký VĐV</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenExcelImport()}
+                                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5" />
+                                <span>Nhập VĐV Từ File Excel</span>
+                              </button>
+                            </>
                           ) : (
                             <button
                               type="button"
@@ -1808,7 +2000,7 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                               onClick={onNavigateToTeams}
                               className="px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition cursor-pointer"
                             >
-                              ← Quản lý Danh Sách Đội (10A1...)
+                              ← Quản lý Danh Sách Đội
                             </button>
                           )}
                         </div>
@@ -1859,9 +2051,16 @@ export const TabAthletes: React.FC<TabAthletesProps> = ({
                           )}
                         </td>
                         <td className="p-4">
-                          <span className="font-bold text-slate-800 dark:text-slate-200">
-                            {ath.teamName}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-slate-800 dark:text-slate-200">
+                              {ath.teamName || 'Cá nhân (Tự do)'}
+                            </span>
+                            {(ath.isIndividual || !ath.teamId) && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                                Cá nhân
+                              </span>
+                            )}
+                          </div>
                           <span className="block text-[10px] text-slate-400">{ath.group}</span>
                         </td>
                         <td className="p-4 text-slate-600 dark:text-slate-300">{ath.position}</td>
