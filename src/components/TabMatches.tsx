@@ -29,11 +29,18 @@ import {
   CheckSquare,
   Square,
   LogIn,
+  Printer,
 } from 'lucide-react';
 import { Athlete, Match, Sport, StandingItem, Team, Tournament, TournamentConfig, UserProfile } from '../types';
 import { playRefereeWhistle, playScoreChime } from '../services/sound';
 import { sendSmartNotification } from '../services/notifications';
-import { exportMatchMinutesToWord, exportScheduleToWord } from '../services/export';
+import {
+  exportMatchMinutesToDocx,
+  exportMatchMinutesToPdf,
+  exportScheduleToDocx,
+  exportScheduleToPdf,
+  printSchedule,
+} from '../services/export';
 import { downloadMatchScheduleImportTemplateExcel } from '../services/matchImport';
 import {
   DEFAULT_TOURNAMENT_ID,
@@ -634,15 +641,33 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
             </button>
           )}
 
-          {/* Export Schedule to Word (.doc) */}
+          {/* Export Schedule to Word (.docx), PDF & Print */}
           <button
             type="button"
-            onClick={() => exportScheduleToWord(config, scopedMatches, filterGroup)}
-            className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
-            title="Xuất toàn bộ lịch thi đấu ra tệp Microsoft Word (.doc)"
+            onClick={() => void exportScheduleToDocx(config, scopedMatches, filterGroup)}
+            className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            title="Xuất toàn bộ lịch thi đấu ra tệp Microsoft Word (.docx)"
           >
             <FileDown className="w-4 h-4" />
-            <span>Xuất Lịch (.doc)</span>
+            <span>Lịch (.docx)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void exportScheduleToPdf(config, scopedMatches, filterGroup)}
+            className="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            title="Xuất lịch thi đấu ra tệp PDF"
+          >
+            <FileText className="w-4 h-4" />
+            <span>PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => printSchedule(config, scopedMatches, filterGroup)}
+            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            title="In lịch thi đấu ra giấy A4 ngang"
+          >
+            <Printer className="w-4 h-4" />
+            <span>In Lịch</span>
           </button>
 
           {canScore && (
@@ -1334,12 +1359,22 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => exportMatchMinutesToWord(m, config)}
+                      onClick={() => void exportMatchMinutesToDocx(m, config)}
                       className="px-3 py-1.5 bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/70 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-blue-200/60 dark:border-blue-800/60 shadow-2xs"
-                      title="Tải biên bản thi đấu của trận này bằng file Word (.doc)"
+                      title="Tải biên bản thi đấu của trận này bằng file Word (.docx)"
                     >
                       <FileDown className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                      <span>Xuất Word (.doc)</span>
+                      <span>Word (.docx)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void exportMatchMinutesToPdf(m, config)}
+                      className="px-2.5 py-1.5 bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/70 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer border border-rose-200/60 dark:border-rose-800/60 shadow-2xs"
+                      title="Tải biên bản thi đấu của trận này bằng file PDF"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                      <span>PDF</span>
                     </button>
 
                     {canManageSchedule ? (
@@ -1839,15 +1874,26 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
               </div>
 
               <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => exportMatchMinutesToWord(quickScoreMatch, config)}
-                  className="px-3.5 py-2 bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/70 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-blue-200/60 dark:border-blue-800/60"
-                  title="Xuất biên bản trận đấu này ra file Word (.doc)"
-                >
-                  <FileDown className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                  <span>Xuất Biên Bản Word (.doc)</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void exportMatchMinutesToDocx(quickScoreMatch, config)}
+                    className="px-3 py-2 bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/70 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-blue-200/60 dark:border-blue-800/60"
+                    title="Xuất biên bản trận đấu này ra file Word (.docx)"
+                  >
+                    <FileDown className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    <span>Word (.docx)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void exportMatchMinutesToPdf(quickScoreMatch, config)}
+                    className="px-3 py-2 bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/70 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-rose-200/60 dark:border-rose-800/60"
+                    title="Xuất biên bản trận đấu này ra file PDF"
+                  >
+                    <FileText className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                    <span>PDF</span>
+                  </button>
+                </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <button

@@ -24,9 +24,15 @@ import {
 } from '../services/initialData';
 import {
   exportTournamentToExcel,
-  exportMatchMinutesToWord,
-  exportStandingsToWord,
-  exportScheduleToWord,
+  exportMatchMinutesToDocx,
+  exportStandingsToDocx,
+  exportScheduleToDocx,
+  exportMatchMinutesToPdf,
+  exportStandingsToPdf,
+  exportScheduleToPdf,
+  printMatchMinutes,
+  printStandings,
+  printSchedule,
   exportTournamentBackupJSON,
   exportEncryptedBackupPackage,
   importEncryptedBackupPackage,
@@ -121,41 +127,93 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
   const allStages = Array.from(new Set(scopedMatches.map((m) => m.stage).filter(Boolean)));
 
   const handlePrint = () => {
-    window.print();
-  };
-
-  const handleDownloadStandingsWord = () => {
     try {
-      exportStandingsToWord(config, standingsByGroup, selectedGroup);
-      setNotice({ text: 'Đã xuất file Word Bảng Xếp Hạng (.doc) thành công!', type: 'success' });
+      if (activeTab === 'standings') {
+        printStandings(config, standingsByGroup, selectedGroup);
+      } else if (activeTab === 'schedule') {
+        printSchedule(config, scopedMatches, selectedStage);
+      } else if (activeTab === 'minutes') {
+        if (!currentMatch) {
+          setNotice({ text: 'Vui lòng chọn một trận đấu để in biên bản!', type: 'error' });
+          return;
+        }
+        printMatchMinutes(currentMatch, config);
+      } else {
+        printStandings(config, standingsByGroup, selectedGroup);
+      }
     } catch (e) {
       console.error(e);
-      setNotice({ text: 'Lỗi khi xuất file Word Bảng Xếp Hạng.', type: 'error' });
+      setNotice({ text: 'Không thể mở hộp thoại in. Vui lòng thử lại.', type: 'error' });
     }
   };
 
-  const handleDownloadScheduleWord = () => {
+  const handleDownloadStandingsWord = async () => {
     try {
-      exportScheduleToWord(config, scopedMatches, selectedStage);
-      setNotice({ text: 'Đã xuất file Word Lịch Thi Đấu (.doc) thành công!', type: 'success' });
+      await exportStandingsToDocx(config, standingsByGroup, selectedGroup);
+      setNotice({ text: 'Đã xuất file Word Bảng Xếp Hạng (.docx) thành công!', type: 'success' });
     } catch (e) {
       console.error(e);
-      setNotice({ text: 'Lỗi khi xuất file Word Lịch Thi Đấu.', type: 'error' });
+      setNotice({ text: 'Lỗi khi xuất file Word (.docx) Bảng Xếp Hạng.', type: 'error' });
     }
   };
 
-  const handleDownloadMatchMinutesWord = (targetMatch?: Match) => {
+  const handleDownloadStandingsPdf = async () => {
+    try {
+      await exportStandingsToPdf(config, standingsByGroup, selectedGroup);
+      setNotice({ text: 'Đã xuất file PDF Bảng Xếp Hạng thành công!', type: 'success' });
+    } catch (e) {
+      console.error(e);
+      setNotice({ text: 'Lỗi khi xuất file PDF Bảng Xếp Hạng.', type: 'error' });
+    }
+  };
+
+  const handleDownloadScheduleWord = async () => {
+    try {
+      await exportScheduleToDocx(config, scopedMatches, selectedStage);
+      setNotice({ text: 'Đã xuất file Word Lịch Thi Đấu (.docx) thành công!', type: 'success' });
+    } catch (e) {
+      console.error(e);
+      setNotice({ text: 'Lỗi khi xuất file Word (.docx) Lịch Thi Đấu.', type: 'error' });
+    }
+  };
+
+  const handleDownloadSchedulePdf = async () => {
+    try {
+      await exportScheduleToPdf(config, scopedMatches, selectedStage);
+      setNotice({ text: 'Đã xuất file PDF Lịch Thi Đấu thành công!', type: 'success' });
+    } catch (e) {
+      console.error(e);
+      setNotice({ text: 'Lỗi khi xuất file PDF Lịch Thi Đấu.', type: 'error' });
+    }
+  };
+
+  const handleDownloadMatchMinutesWord = async (targetMatch?: Match) => {
     const m = targetMatch || currentMatch;
     if (!m) {
       setNotice({ text: 'Vui lòng chọn một trận đấu để xuất biên bản!', type: 'error' });
       return;
     }
     try {
-      exportMatchMinutesToWord(m, config);
-      setNotice({ text: `Đã xuất biên bản trận ${m.code} ra file Word (.doc)!`, type: 'success' });
+      await exportMatchMinutesToDocx(m, config);
+      setNotice({ text: `Đã xuất biên bản trận ${m.code} ra file Word (.docx)!`, type: 'success' });
     } catch (e) {
       console.error(e);
-      setNotice({ text: 'Lỗi khi xuất biên bản Word.', type: 'error' });
+      setNotice({ text: 'Lỗi khi xuất biên bản Word (.docx).', type: 'error' });
+    }
+  };
+
+  const handleDownloadMatchMinutesPdf = async (targetMatch?: Match) => {
+    const m = targetMatch || currentMatch;
+    if (!m) {
+      setNotice({ text: 'Vui lòng chọn một trận đấu để xuất biên bản PDF!', type: 'error' });
+      return;
+    }
+    try {
+      await exportMatchMinutesToPdf(m, config);
+      setNotice({ text: `Đã xuất biên bản trận ${m.code} ra file PDF!`, type: 'success' });
+    } catch (e) {
+      console.error(e);
+      setNotice({ text: 'Lỗi khi xuất biên bản PDF.', type: 'error' });
     }
   };
 
@@ -268,7 +326,7 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                 </span>
               </h3>
               <p className="text-xs text-slate-400">
-                Xuất file Word (.doc) và in ấn Bảng xếp hạng, Lịch thi đấu, Biên bản thi đấu chuẩn thể thao học sinh
+                Xuất file Word (.docx), PDF vector và in ấn A4 cho Bảng xếp hạng, Lịch thi đấu, Biên bản thi đấu
               </p>
             </div>
           </div>
@@ -338,12 +396,18 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
 
         {/* Notice feedback banner */}
         {notice && (
-          <div className="mx-5 mt-4 p-3 rounded-2xl flex items-center justify-between text-xs bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200">
+          <div
+            className={`mx-5 mt-4 p-3 rounded-2xl flex items-center justify-between text-xs border ${
+              notice.type === 'error'
+                ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                : 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+            }`}
+          >
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <CheckCircle2 className={`w-4 h-4 ${notice.type === 'error' ? 'text-rose-600' : 'text-blue-600 dark:text-blue-400'}`} />
               <span>{notice.text}</span>
             </div>
-            <button onClick={() => setNotice(null)} className="p-1 hover:text-slate-600">✕</button>
+            <button onClick={() => setNotice(null)} className="p-1 hover:text-slate-600 cursor-pointer">✕</button>
           </div>
         )}
 
@@ -372,10 +436,19 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                   <button
                     type="button"
                     onClick={handleDownloadStandingsWord}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
                   >
                     <FileDown className="w-4 h-4" />
-                    <span>Xuất File Word (.doc)</span>
+                    <span>Word (.docx)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadStandingsPdf}
+                    className="px-3.5 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4" />
+                    <span>Xuất PDF</span>
                   </button>
 
                   <button
@@ -384,7 +457,7 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                     className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
                   >
                     <Printer className="w-4 h-4" />
-                    <span>In Ấn (PDF)</span>
+                    <span>In Bảng</span>
                   </button>
                 </div>
               </div>
@@ -473,10 +546,19 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                   <button
                     type="button"
                     onClick={handleDownloadScheduleWord}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
                   >
                     <FileDown className="w-4 h-4" />
-                    <span>Xuất File Word (.doc)</span>
+                    <span>Word (.docx)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadSchedulePdf}
+                    className="px-3.5 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4" />
+                    <span>Xuất PDF</span>
                   </button>
 
                   <button
@@ -485,7 +567,7 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                     className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
                   >
                     <Printer className="w-4 h-4" />
-                    <span>In Lịch Thi Đấu</span>
+                    <span>In Lịch</span>
                   </button>
                 </div>
               </div>
@@ -503,7 +585,7 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                       <th className="p-2.5 text-center w-20">Tỉ Số</th>
                       <th className="p-2.5">Đội Khách</th>
                       <th className="p-2.5 text-center">Trạng Thái</th>
-                      <th className="p-2.5 text-right">Biên Bản Word</th>
+                      <th className="p-2.5 text-right">Biên Bản</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -533,15 +615,26 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                             </span>
                           </td>
                           <td className="p-2.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadMatchMinutesWord(m)}
-                              className="px-2.5 py-1 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 rounded-lg text-[11px] font-bold transition flex items-center gap-1 ml-auto cursor-pointer border border-blue-200 dark:border-blue-800"
-                              title="Tải biên bản Word của trận đấu này"
-                            >
-                              <FileDown className="w-3 h-3 text-blue-600" />
-                              <span>Word (.doc)</span>
-                            </button>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadMatchMinutesWord(m)}
+                                className="px-2 py-1 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer border border-blue-200 dark:border-blue-800"
+                                title="Tải biên bản Word (.docx) của trận đấu này"
+                              >
+                                <FileDown className="w-3 h-3 text-blue-600" />
+                                <span>.docx</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadMatchMinutesPdf(m)}
+                                className="px-2 py-1 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 hover:bg-rose-100 rounded-lg text-[11px] font-bold transition flex items-center gap-1 cursor-pointer border border-rose-200 dark:border-rose-800"
+                                title="Tải biên bản PDF của trận đấu này"
+                              >
+                                <FileText className="w-3 h-3 text-rose-600" />
+                                <span>PDF</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -572,14 +665,23 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
                   </select>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleDownloadMatchMinutesWord()}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
                   >
                     <FileDown className="w-4 h-4" />
-                    <span>Xuất File Word (.doc)</span>
+                    <span>Word (.docx)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadMatchMinutesPdf()}
+                    className="px-3.5 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4" />
+                    <span>Xuất PDF</span>
                   </button>
 
                   <button
@@ -869,7 +971,7 @@ export const ReportsModal: React.FC<ReportsModalProps> = ({
         {/* Footer */}
         <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50 no-print">
           <div className="text-[11px] text-slate-400">
-            Hệ thống hỗ trợ xuất định dạng Word (.doc) tương thích 100% với Microsoft Word & Google Docs.
+            Hỗ trợ xuất Word (.docx), PDF vector tiếng Việt và in A4 chuẩn hành chính.
           </div>
           <button
             type="button"

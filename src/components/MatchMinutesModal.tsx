@@ -1,7 +1,12 @@
-import React, { useEffect } from 'react';
-import { X, Printer, FileDown, Trophy } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, Printer, FileDown, FileText, Trophy, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { Match, TournamentConfig } from '../types';
-import { exportMatchMinutesToWord, calculateMatchMinutesPoints } from '../services/export';
+import {
+  exportMatchMinutesToDocx,
+  exportMatchMinutesToPdf,
+  printMatchMinutes,
+  calculateMatchMinutesPoints,
+} from '../services/export';
 import { getMindSportSideLabels, isMindSport } from '../services/initialData';
 
 interface MatchMinutesModalProps {
@@ -17,12 +22,16 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
   isOpen,
   onClose,
 }) => {
+  const [exporting, setExporting] = useState<'docx' | 'pdf' | null>(null);
+  const [notice, setNotice] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     if (isOpen) {
       window.addEventListener('keydown', handleKeyDown);
+      setNotice(null);
     }
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
@@ -32,6 +41,10 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
   const isFootball = (match.sportId || config.activeSportId) === 'football';
   const isChess = isMindSport(match.sportId || config.activeSportId);
   const chessSides = getMindSportSideLabels(match.sportId || config.activeSportId);
+  const hasSet4 = Boolean(match.scores.set4 && (match.scores.set4.home > 0 || match.scores.set4.away > 0));
+  const hasSet5 = Boolean(match.scores.set5 && (match.scores.set5.home > 0 || match.scores.set5.away > 0));
+  const setColumns =
+    hasSet5 || (config.matchSetsRule || 3) >= 5 ? [1, 2, 3, 4, 5] : hasSet4 ? [1, 2, 3, 4] : [1, 2, 3];
 
   const refereeName = match.refereeName || config.referee || 'Bồ Công Lâm';
   const secretaryName = match.secretaryName || config.secretary || 'Trần Thị Thu Hồng';
@@ -43,11 +56,40 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
   const loserName = calc.loserName;
 
   const handlePrint = () => {
-    window.print();
+    try {
+      printMatchMinutes(match, config);
+    } catch (e) {
+      console.error(e);
+      setNotice({ text: 'Không thể mở hộp thoại in. Vui lòng thử lại.', type: 'error' });
+    }
   };
 
-  const handleExportWord = () => {
-    exportMatchMinutesToWord(match, config);
+  const handleExportWord = async () => {
+    setExporting('docx');
+    setNotice(null);
+    try {
+      await exportMatchMinutesToDocx(match, config);
+      setNotice({ text: `Đã xuất biên bản ${match.code} sang Word (.docx)!`, type: 'success' });
+    } catch (e) {
+      console.error(e);
+      setNotice({ text: 'Lỗi khi tạo tệp Word (.docx). Vui lòng thử lại.', type: 'error' });
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    setExporting('pdf');
+    setNotice(null);
+    try {
+      await exportMatchMinutesToPdf(match, config);
+      setNotice({ text: `Đã xuất biên bản ${match.code} sang PDF!`, type: 'success' });
+    } catch (e) {
+      console.error(e);
+      setNotice({ text: 'Lỗi khi tạo tệp PDF. Vui lòng thử lại.', type: 'error' });
+    } finally {
+      setExporting(null);
+    }
   };
 
   return (
@@ -66,26 +108,40 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
               Biên Bản Thi Đấu Thể Thao ({match.code})
             </h3>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={handleExportWord}
-              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
-              title="Xuất file Word (.doc) theo đúng mẫu"
+              disabled={exporting !== null}
+              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+              title="Xuất file Word (.docx) chuẩn Microsoft Word & Google Docs"
             >
               <FileDown className="w-3.5 h-3.5" />
-              <span>Xuất Word (.doc)</span>
+              <span>{exporting === 'docx' ? 'Đang tạo...' : 'Word (.docx)'}</span>
             </button>
             <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={exporting !== null}
+              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+              title="Tải xuống tệp PDF vector sắc nét, đầy đủ dấu tiếng Việt"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>{exporting === 'pdf' ? 'Đang tạo...' : 'Xuất PDF'}</span>
+            </button>
+            <button
+              type="button"
               onClick={handlePrint}
-              className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
-              title="In biên bản thi đấu ra giấy A4 hoặc PDF"
+              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+              title="In biên bản thi đấu ra giấy A4"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>In Biên Bản</span>
             </button>
             <button
+              type="button"
               onClick={onClose}
-              className="px-3.5 py-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+              className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer"
               title="Thoát khỏi biên bản (hoặc nhấn phím Esc)"
             >
               <X className="w-3.5 h-3.5" />
@@ -93,6 +149,28 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
             </button>
           </div>
         </div>
+
+        {notice && (
+          <div
+            className={`px-3.5 py-2 rounded-xl flex items-center justify-between text-xs font-semibold no-print ${
+              notice.type === 'success'
+                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                : 'bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {notice.type === 'success' ? (
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              ) : (
+                <AlertTriangle className="w-3.5 h-3.5" />
+              )}
+              <span>{notice.text}</span>
+            </div>
+            <button type="button" onClick={() => setNotice(null)} className="text-[11px] underline cursor-pointer">
+              Đóng
+            </button>
+          </div>
+        )}
 
         {/* Printable Official Document Body */}
         <div className="p-6 sm:p-8 bg-white text-slate-900 border border-slate-200 rounded-2xl space-y-5 shadow-xs font-serif leading-relaxed text-sm">
@@ -164,9 +242,9 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
                       </>
                     ) : (
                       <>
-                        <th className="border border-slate-300 p-2.5 w-16">Set 1</th>
-                        <th className="border border-slate-300 p-2.5 w-16">Set 2</th>
-                        <th className="border border-slate-300 p-2.5 w-16">Set 3</th>
+                        {setColumns.map((s) => (
+                          <th key={s} className="border border-slate-300 p-2.5 w-14">Set {s}</th>
+                        ))}
                       </>
                     )}
                     <th className="border border-slate-300 p-2.5 w-1/3">Kết quả chung cuộc</th>
@@ -187,9 +265,14 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
                       </>
                     ) : (
                       <>
-                        <td className="border border-slate-300 p-2.5 font-mono">{match.scores.set1.home}</td>
-                        <td className="border border-slate-300 p-2.5 font-mono">{match.scores.set2.home}</td>
-                        <td className="border border-slate-300 p-2.5 font-mono">{match.scores.set3.home}</td>
+                        {setColumns.map((s) => {
+                          const sc = match.scores[`set${s}` as keyof typeof match.scores] as { home: number; away: number } | undefined;
+                          return (
+                            <td key={s} className="border border-slate-300 p-2.5 font-mono">
+                              {sc ? sc.home : 0}
+                            </td>
+                          );
+                        })}
                       </>
                     )}
                     <td className="border border-slate-300 p-2.5 font-bold font-mono text-blue-900">{homeResultDisplay}</td>
@@ -208,9 +291,14 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
                       </>
                     ) : (
                       <>
-                        <td className="border border-slate-300 p-2.5 font-mono">{match.scores.set1.away}</td>
-                        <td className="border border-slate-300 p-2.5 font-mono">{match.scores.set2.away}</td>
-                        <td className="border border-slate-300 p-2.5 font-mono">{match.scores.set3.away}</td>
+                        {setColumns.map((s) => {
+                          const sc = match.scores[`set${s}` as keyof typeof match.scores] as { home: number; away: number } | undefined;
+                          return (
+                            <td key={s} className="border border-slate-300 p-2.5 font-mono">
+                              {sc ? sc.away : 0}
+                            </td>
+                          );
+                        })}
                       </>
                     )}
                     <td className="border border-slate-300 p-2.5 font-bold font-mono text-blue-900">{awayResultDisplay}</td>
@@ -274,21 +362,32 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
             Biên bản trận đấu: <span className="font-bold text-slate-700 dark:text-slate-200">{match.code} ({match.home.name} vs {match.away.name})</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleExportWord}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
-              title="Tải tệp Word (.doc) về máy"
+              disabled={exporting !== null}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+              title="Tải tệp Word (.docx) về máy"
             >
               <FileDown className="w-4 h-4" />
-              <span>Xuất Word (.doc)</span>
+              <span>{exporting === 'docx' ? 'Đang tạo...' : 'Xuất Word (.docx)'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={exporting !== null}
+              className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+              title="Tải xuống tệp PDF vector"
+            >
+              <FileText className="w-4 h-4" />
+              <span>{exporting === 'pdf' ? 'Đang tạo...' : 'Xuất PDF'}</span>
             </button>
             <button
               type="button"
               onClick={handlePrint}
               className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
-              title="In biên bản thi đấu ra giấy A4 hoặc PDF"
+              title="In biên bản thi đấu ra giấy A4"
             >
               <Printer className="w-4 h-4" />
               <span>In Biên Bản</span>
@@ -296,7 +395,7 @@ export const MatchMinutesModal: React.FC<MatchMinutesModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shadow-xs"
               title="Thoát khỏi biên bản"
             >
               <X className="w-4 h-4" />

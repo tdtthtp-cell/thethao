@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import {
   FileSpreadsheet,
   FileDown,
+  FileText,
   Printer,
   ShieldCheck,
   KeyRound,
@@ -20,9 +21,15 @@ import {
 } from '../services/initialData';
 import {
   exportTournamentToExcel,
-  exportMatchMinutesToWord,
-  exportStandingsToWord,
-  exportScheduleToWord,
+  exportMatchMinutesToDocx,
+  exportStandingsToDocx,
+  exportScheduleToDocx,
+  exportMatchMinutesToPdf,
+  exportStandingsToPdf,
+  exportScheduleToPdf,
+  printMatchMinutes,
+  printStandings,
+  printSchedule,
   exportTournamentBackupJSON,
   exportEncryptedBackupPackage,
   importEncryptedBackupPackage,
@@ -113,38 +120,82 @@ export const TabReports: React.FC<TabReportsProps> = ({
     }
   };
 
-  const handleExportWordMinutes = () => {
+  const handleExportWordMinutes = async () => {
     const targetMatch = scopedMatches.find((m) => m.id === selectedMatchForWord) || scopedMatches[0];
     if (!targetMatch) {
       setNotice({ text: 'Chưa có trận đấu nào để xuất biên bản.', type: 'error' });
       return;
     }
     try {
-      exportMatchMinutesToWord(targetMatch, config);
-      setNotice({ text: `Đã xuất biên bản trận ${targetMatch.code} sang Word (.doc)!`, type: 'success' });
+      await exportMatchMinutesToDocx(targetMatch, config);
+      setNotice({ text: `Đã xuất biên bản trận ${targetMatch.code} sang Word (.docx)!`, type: 'success' });
     } catch (e) {
       console.error(e);
-      setNotice({ text: 'Lỗi khi xuất biên bản Word.', type: 'error' });
+      setNotice({ text: 'Lỗi khi xuất biên bản Word (.docx).', type: 'error' });
     }
   };
 
-  const handleExportWordStandings = () => {
+  const handleExportPdfMinutes = async () => {
+    const targetMatch = scopedMatches.find((m) => m.id === selectedMatchForWord) || scopedMatches[0];
+    if (!targetMatch) {
+      setNotice({ text: 'Chưa có trận đấu nào để xuất biên bản PDF.', type: 'error' });
+      return;
+    }
     try {
-      exportStandingsToWord(config, standingsByGroup, 'ALL');
-      setNotice({ text: 'Đã xuất Bảng Xếp Hạng toàn giải sang Word (.doc)!', type: 'success' });
+      await exportMatchMinutesToPdf(targetMatch, config);
+      setNotice({ text: `Đã xuất biên bản trận ${targetMatch.code} sang PDF!`, type: 'success' });
     } catch (e) {
       console.error(e);
-      setNotice({ text: 'Lỗi khi xuất bảng xếp hạng Word.', type: 'error' });
+      setNotice({ text: 'Lỗi khi xuất biên bản PDF.', type: 'error' });
     }
   };
 
-  const handleExportWordSchedule = () => {
+  const handlePrintMinutes = () => {
+    const targetMatch = scopedMatches.find((m) => m.id === selectedMatchForWord) || scopedMatches[0];
+    if (!targetMatch) {
+      setNotice({ text: 'Chưa có trận đấu nào để in biên bản.', type: 'error' });
+      return;
+    }
+    printMatchMinutes(targetMatch, config);
+  };
+
+  const handleExportWordStandings = async () => {
     try {
-      exportScheduleToWord(config, scopedMatches, 'ALL');
-      setNotice({ text: 'Đã xuất Lịch Thi Đấu & Kết Quả sang Word (.doc)!', type: 'success' });
+      await exportStandingsToDocx(config, standingsByGroup, 'ALL');
+      setNotice({ text: 'Đã xuất Bảng Xếp Hạng toàn giải sang Word (.docx)!', type: 'success' });
     } catch (e) {
       console.error(e);
-      setNotice({ text: 'Lỗi khi xuất lịch thi đấu Word.', type: 'error' });
+      setNotice({ text: 'Lỗi khi xuất bảng xếp hạng Word (.docx).', type: 'error' });
+    }
+  };
+
+  const handleExportPdfStandings = async () => {
+    try {
+      await exportStandingsToPdf(config, standingsByGroup, 'ALL');
+      setNotice({ text: 'Đã xuất Bảng Xếp Hạng toàn giải sang PDF!', type: 'success' });
+    } catch (e) {
+      console.error(e);
+      setNotice({ text: 'Lỗi khi xuất bảng xếp hạng PDF.', type: 'error' });
+    }
+  };
+
+  const handleExportWordSchedule = async () => {
+    try {
+      await exportScheduleToDocx(config, scopedMatches, 'ALL');
+      setNotice({ text: 'Đã xuất Lịch Thi Đấu & Kết Quả sang Word (.docx)!', type: 'success' });
+    } catch (e) {
+      console.error(e);
+      setNotice({ text: 'Lỗi khi xuất lịch thi đấu Word (.docx).', type: 'error' });
+    }
+  };
+
+  const handleExportPdfSchedule = async () => {
+    try {
+      await exportScheduleToPdf(config, scopedMatches, 'ALL');
+      setNotice({ text: 'Đã xuất Lịch Thi Đấu & Kết Quả sang PDF!', type: 'success' });
+    } catch (e) {
+      console.error(e);
+      setNotice({ text: 'Lỗi khi xuất lịch thi đấu PDF.', type: 'error' });
     }
   };
 
@@ -250,7 +301,7 @@ export const TabReports: React.FC<TabReportsProps> = ({
             Báo Cáo & Xuất Dữ Liệu Hành Chính Chuẩn
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Xuất file Word (.doc) cho bảng xếp hạng, lịch đấu, biên bản, sổ báo cáo Excel (.xlsx) và sao lưu AES-256
+            Xuất file Word (.docx), PDF cho bảng xếp hạng, lịch đấu, biên bản, sổ báo cáo Excel (.xlsx) và sao lưu AES-256
           </p>
         </div>
 
@@ -274,7 +325,7 @@ export const TabReports: React.FC<TabReportsProps> = ({
           </div>
           <div>
             <div className="text-xs font-bold text-slate-900 dark:text-white">
-              Tải Nhanh File Microsoft Word (.doc) Cho Giải Đấu
+              Tải Nhanh File Word (.docx) & PDF Cho Giải Đấu
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
               Biểu mẫu hành chính thể thao học đường chuẩn: có quốc hiệu, đơn vị trường học và chữ ký
@@ -286,26 +337,42 @@ export const TabReports: React.FC<TabReportsProps> = ({
           <button
             type="button"
             onClick={handleExportWordStandings}
-            className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            className="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
           >
             <FileDown className="w-3.5 h-3.5" />
-            <span>Bảng Xếp Hạng (.doc)</span>
+            <span>BXH (.docx)</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportPdfStandings}
+            className="px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>BXH (PDF)</span>
           </button>
           <button
             type="button"
             onClick={handleExportWordSchedule}
-            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            className="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
           >
             <FileDown className="w-3.5 h-3.5" />
-            <span>Lịch Thi Đấu (.doc)</span>
+            <span>Lịch Đấu (.docx)</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportPdfSchedule}
+            className="px-3 py-2 bg-rose-700 hover:bg-rose-600 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Lịch Đấu (PDF)</span>
           </button>
           <button
             type="button"
             onClick={handleExportWordMinutes}
-            className="px-3.5 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            className="px-3 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
           >
             <FileDown className="w-3.5 h-3.5" />
-            <span>Biên Bản Trận (.doc)</span>
+            <span>Biên Bản (.docx)</span>
           </button>
         </div>
       </div>
@@ -365,7 +432,7 @@ export const TabReports: React.FC<TabReportsProps> = ({
               <FileDown className="w-5 h-5" />
             </div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Biên Bản Trận Đấu Word (.doc)
+              Biên Bản Trận Đấu (.docx / PDF)
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
               Xuất biên bản thi đấu chính thức theo thể thức văn bản hành chính Việt Nam, có quốc hiệu, đơn vị và phần chữ ký 3 bên.
@@ -387,13 +454,32 @@ export const TabReports: React.FC<TabReportsProps> = ({
             </div>
           </div>
 
-          <button
-            onClick={handleExportWordMinutes}
-            className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-2 shadow-xs"
-          >
-            <FileDown className="w-4 h-4" />
-            <span>Xuất Biên Bản Word</span>
-          </button>
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={handleExportWordMinutes}
+              className="py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1 shadow-xs cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>.docx</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdfMinutes}
+              className="py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1 shadow-xs cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintMinutes}
+              className="py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1 shadow-xs cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>In</span>
+            </button>
+          </div>
         </div>
 
         {/* Card 3: Print / PDF */}
@@ -403,20 +489,47 @@ export const TabReports: React.FC<TabReportsProps> = ({
               <Printer className="w-5 h-5" />
             </div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              In & Xuất PDF Trực Tiếp
+              In A4 & Xuất PDF Trực Tiếp
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              In bảng xếp hạng hoặc lịch thi đấu ra giấy A4 hoặc lưu thành tệp PDF với định dạng trang in đã được tối ưu hóa.
+              In bảng xếp hạng hoặc lịch thi đấu khổ A4 ngang hoặc tải xuống tệp PDF sắc nét với đầy đủ dấu tiếng Việt.
             </p>
           </div>
 
-          <button
-            onClick={() => window.print()}
-            className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-2 shadow-xs"
-          >
-            <Printer className="w-4 h-4" />
-            <span>Mở Lệnh In / Lưu PDF</span>
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => printStandings(config, standingsByGroup, 'ALL')}
+              className="py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>In BXH</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => printSchedule(config, scopedMatches, 'ALL')}
+              className="py-2.5 bg-slate-700 hover:bg-slate-600 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>In Lịch Đấu</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdfStandings}
+              className="py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>PDF BXH</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdfSchedule}
+              className="py-2 bg-rose-700 hover:bg-rose-600 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>PDF Lịch Đấu</span>
+            </button>
+          </div>
         </div>
       </div>
 

@@ -14,6 +14,8 @@ import {
   X,
   Lock,
   ArrowUpDown,
+  FileDown,
+  FileText,
 } from 'lucide-react';
 import {
   RankingCriterionConfig,
@@ -30,6 +32,11 @@ import {
   getEffectiveSetPointRules,
   isMindSport,
 } from '../services/initialData';
+import {
+  exportStandingsToDocx,
+  exportStandingsToPdf,
+  printStandings,
+} from '../services/export';
 
 export const RANKING_RULE_OPTIONS: {
   value: RankingCriterionRule;
@@ -202,7 +209,7 @@ export const TabStandings: React.FC<TabStandingsProps> = ({
       : Object.keys(standingsByGroup).filter((g) => g === selectedGroup);
 
   const handlePrint = () => {
-    window.print();
+    printStandings(config, standingsByGroup, selectedGroup);
   };
 
   const normalizeCriteriaOrder = (list: RankingCriterionConfig[]): RankingCriterionConfig[] =>
@@ -366,10 +373,30 @@ export const TabStandings: React.FC<TabStandingsProps> = ({
             </span>
           </button>
 
-          {/* Print Button */}
+          {/* Export Word (.docx), PDF & Print Buttons */}
           <button
+            type="button"
+            onClick={() => void exportStandingsToDocx(config, standingsByGroup, selectedGroup)}
+            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            title="Xuất bảng xếp hạng ra file Word (.docx)"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            <span>Word (.docx)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void exportStandingsToPdf(config, standingsByGroup, selectedGroup)}
+            className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            title="Xuất bảng xếp hạng ra file PDF"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Xuất PDF</span>
+          </button>
+          <button
+            type="button"
             onClick={handlePrint}
             className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+            title="In bảng xếp hạng ra giấy A4 ngang"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>In Bảng Điểm</span>
