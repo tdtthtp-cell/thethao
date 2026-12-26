@@ -31,7 +31,7 @@ import {
   LogIn,
   Printer,
 } from 'lucide-react';
-import { Athlete, Match, Sport, StandingItem, Team, Tournament, TournamentConfig, UserProfile } from '../types';
+import { Athlete, Match, Sport, StandingItem, Team, Tournament, TournamentConfig, UserAccount, UserProfile } from '../types';
 import { playRefereeWhistle, playScoreChime } from '../services/sound';
 import { sendSmartNotification } from '../services/notifications';
 import {
@@ -43,9 +43,14 @@ import {
 } from '../services/export';
 import { downloadMatchScheduleImportTemplateExcel } from '../services/matchImport';
 import {
+  canUserEditAnyScore,
+  canUserEditSchedule,
+  canUserScoreMatch,
   DEFAULT_TOURNAMENT_ID,
   getMindSportSideLabels,
   isMindSport,
+  isSuperAdminUser,
+  isUserAssignedToMatch,
   matchesCategoryScope,
   matchesSportScope,
   matchesTournamentScope,
@@ -60,6 +65,7 @@ interface TabMatchesProps {
   athletes?: Athlete[];
   sports: Sport[];
   tournaments?: Tournament[];
+  users?: UserAccount[];
   config: TournamentConfig;
   user: UserProfile;
   standingsByGroup?: Record<string, StandingItem[]>;
@@ -83,6 +89,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
   athletes = [],
   sports,
   tournaments = [],
+  users = [],
   config,
   user,
   standingsByGroup = {},
@@ -172,9 +179,11 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
     return Array.from(set);
   }, [scopedMatches, allAvailableGroups]);
 
-  const canScore = user.role === 'admin' || user.role === 'referee' || user.role === 'secretary';
-  const isAdmin = user.role === 'admin';
-  const canManageSchedule = isAdmin || user.role === 'referee' || user.role === 'secretary';
+  const isAdmin = user.role === 'admin' || isSuperAdminUser(user);
+  const canManageSchedule = canUserEditSchedule(user, users);
+  const canScoreAll = canUserEditAnyScore(user, users);
+  const isOfficialRole = user.role === 'referee' || user.role === 'secretary';
+  const canScore = canScoreAll || isOfficialRole;
 
   // Timer interval for live matches
   useEffect(() => {
@@ -196,26 +205,8 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
     return () => clearInterval(timer);
   }, [matches, onUpdateMatch]);
 
-  // Check if current user has permission to manage/score/edit this match
-  const canManageMatch = (m: Match): boolean => {
-    if (user.role === 'admin') return true;
-    if (user.role !== 'referee' && user.role !== 'secretary') return false;
-
-    // Check sport assignment
-    if (user.assignedSports && user.assignedSports.length > 0) {
-      const matchSport = m.sportId || config.activeSportId;
-      if (!user.assignedSports.includes(matchSport)) return false;
-    }
-
-    // Check category assignment
-    if (user.assignedCategories && user.assignedCategories.length > 0) {
-      if (m.categoryId && !user.assignedCategories.includes(m.categoryId)) {
-        return false;
-      }
-    }
-
-    return true;
-  };
+  // Check if current user has permission to score this specific match
+  const canManageMatch = (m: Match): boolean => canUserScoreMatch(user, m, users);
 
   const filteredMatches = scopedMatches.filter((m) => {
     // Stage & Status filter
@@ -629,7 +620,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                 <span>Mẫu Lịch (.xlsx)</span>
               </button>
             </>
-          ) : (
+          ) : user.role === 'viewer' ? (
             <button
               type="button"
               onClick={onOpenLogin}
@@ -639,7 +630,7 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
               <LogIn className="w-3.5 h-3.5" />
               <span>Đăng Nhập Để Xếp Lịch</span>
             </button>
-          )}
+          ) : null}
 
           {/* Export Schedule to Word (.docx), PDF & Print */}
           <button
@@ -684,13 +675,13 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
         </div>
       </div>
 
-      {/* Read-Only Notice Banner for Unauthenticated Viewers */}
-      {!canManageSchedule && (
+      {/* Role Notice Banner */}
+      {!canManageSchedule && user.role === 'viewer' && (
         <div className="p-3.5 bg-amber-50 dark:bg-amber-950/40 rounded-2xl border border-amber-200/80 dark:border-amber-800/80 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2.5 text-amber-900 dark:text-amber-200">
             <Lock className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
-              <strong>Chế độ xem (Chỉ đọc)</strong>: Bạn chưa đăng nhập nên chỉ có thể xem lịch đấu và tỉ số trực tiếp. Vui lòng đăng nhập để có quyền xếp lịch, đổi thứ tự, nhập Excel hoặc cập nhật kết quả thi đấu.
+              <strong>Chế độ xem (Chỉ đọc)</strong>: Đăng nhập hoặc đăng ký tài khoản email (tự động là Thành viên) để in lịch thi đấu và nhận phân quyền từ Ban Tổ Chức.
             </span>
           </div>
           {onOpenLogin && (
@@ -700,9 +691,31 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
               className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-bold transition flex items-center gap-1.5 shrink-0 shadow-2xs cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span>Đăng Nhập Ngay</span>
+              <span>Đăng Nhập / Đăng Ký</span>
             </button>
           )}
+        </div>
+      )}
+
+      {!canManageSchedule && user.role === 'member' && (
+        <div className="p-3.5 bg-sky-50 dark:bg-sky-950/40 rounded-2xl border border-sky-200/80 dark:border-sky-800/80 flex flex-wrap items-center justify-between gap-3 text-xs text-sky-900 dark:text-sky-200">
+          <div className="flex items-center gap-2.5">
+            <Printer className="w-4 h-4 text-sky-600 shrink-0" />
+            <span>
+              <strong>Tài khoản Thành viên</strong>: Bạn có thể xem, tải Word/PDF và <strong>in lịch thi đấu</strong>. Chỉ khi Super Admin / Admin phân quyền bạn mới có thể chỉnh sửa lịch hoặc nhập/sửa kết quả.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {!canManageSchedule && isOfficialRole && (
+        <div className="p-3.5 bg-indigo-50 dark:bg-indigo-950/40 rounded-2xl border border-indigo-200/80 dark:border-indigo-800/80 flex flex-wrap items-center justify-between gap-3 text-xs text-indigo-900 dark:text-indigo-200">
+          <div className="flex items-center gap-2.5">
+            <Shield className="w-4 h-4 text-indigo-600 shrink-0" />
+            <span>
+              <strong>{user.role === 'referee' ? 'Trọng tài' : 'Thư ký'}</strong>: Bạn có thể nhập và sửa kết quả cho các trận đấu <strong>được phân công</strong> cho bạn. Chỉnh sửa lịch đấu do Admin/Super Admin thực hiện.
+            </span>
+          </div>
         </div>
       )}
 
@@ -726,11 +739,11 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
       {/* LIVE SCORING CONSOLE */}
       {activeMatch && canScore && (
         <div className="bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 text-white p-6 sm:p-8 rounded-3xl border border-sky-800/60 shadow-xl space-y-6">
-          {!canManageActiveMatch && !isAdmin && (
+          {!canManageActiveMatch && !canScoreAll && (
             <div className="p-3 bg-amber-500/20 border border-amber-500/40 rounded-2xl text-amber-200 text-xs flex items-center gap-2">
               <Lock className="w-4 h-4 text-amber-400 shrink-0" />
               <span>
-                <strong>Chế độ chỉ xem:</strong> Trận đấu này ({activeMatch.code}) không nằm trong môn hoặc nội dung bạn được phân công. Bạn không có quyền thay đổi điểm số hoặc thời gian.
+                <strong>Chế độ chỉ xem:</strong> Bạn không được phân công làm trọng tài/thư ký cho trận đấu {activeMatch.code} này nên không thể thay đổi điểm số hoặc thời gian.
               </span>
             </div>
           )}
@@ -1299,12 +1312,12 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {/* Edit Match Schedule Button */}
-                    {(isAdmin || (canScore && canManageMatch(m))) && (
+                    {/* Edit Match Schedule Button: Only Admin / Super Admin / delegated canEditSchedule */}
+                    {canManageSchedule && (
                       <button
                         onClick={() => onOpenEditMatch(m)}
-                        className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
-                        title="Chỉnh sửa lịch đấu & thông tin trận"
+                        className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                        title="Chỉnh sửa lịch đấu, phân công trọng tài/thư ký & thông tin trận"
                       >
                         <Edit className="w-3.5 h-3.5 text-sky-600" />
                         <span>Sửa Lịch</span>
@@ -1313,6 +1326,14 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
 
                     {canScore && canManageMatch(m) ? (
                       <>
+                        {isOfficialRole && !canScoreAll && isUserAssignedToMatch(user, m, users) && (
+                          <span
+                            className="px-2 py-1 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg text-[10px] font-bold"
+                            title="Bạn được phân công nhập/sửa kết quả trận này"
+                          >
+                            Được phân công
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={() => setQuickScoreMatch(m)}
@@ -1337,10 +1358,10 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                         </button>
                       </>
                     ) : (
-                      canScore && !isAdmin && (
+                      canScore && !canScoreAll && (
                         <span
                           className="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800/60 text-slate-500 rounded-xl text-[11px] font-medium flex items-center gap-1 border border-slate-200/60 dark:border-slate-800"
-                          title="Bạn không được phân công môn hoặc nội dung thi đấu này"
+                          title="Bạn không được phân công làm trọng tài/thư ký cho trận đấu này"
                         >
                           <Lock className="w-3 h-3 text-slate-400" />
                           <span>Ngoài phân công</span>
@@ -1377,21 +1398,12 @@ export const TabMatches: React.FC<TabMatchesProps> = ({
                       <span>PDF</span>
                     </button>
 
-                    {canManageSchedule ? (
+                    {canManageSchedule && (
                       <button
                         type="button"
                         onClick={() => setMatchToDelete(m)}
                         className="p-2 text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-xl transition cursor-pointer"
                         title="Xóa trận đấu này"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => alert('Vui lòng đăng nhập tài khoản Quản trị (Admin) hoặc Trọng tài/Thư ký để xóa trận đấu!')}
-                        className="p-2 text-slate-300 dark:text-slate-700 hover:text-slate-400 rounded-xl transition cursor-pointer"
-                        title="Đăng nhập để xóa trận đấu"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

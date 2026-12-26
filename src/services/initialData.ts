@@ -537,23 +537,161 @@ export function canManageTournament(
   return true;
 }
 
+export function findMatchingUserAccount(
+  user?: UserProfile | null,
+  usersList?: UserAccount[]
+): UserAccount | undefined {
+  if (!user || !usersList || usersList.length === 0) return undefined;
+  const uUid = (user.uid || '').trim();
+  const uEmail = (user.email || '').trim().toLowerCase();
+  const uName = (user.username || '').trim().toLowerCase();
+  return usersList.find((u) => {
+    if (uUid && (u.uid === uUid || u.id === uUid)) return true;
+    if (uEmail && u.email && u.email.trim().toLowerCase() === uEmail) return true;
+    if (uEmail && u.username && u.username.trim().toLowerCase() === uEmail) return true;
+    if (uName && u.username && u.username.trim().toLowerCase() === uName) return true;
+    return false;
+  });
+}
+
+export function getRoleLabel(role: UserProfile['role'], isSuperAdmin?: boolean): string {
+  if (isSuperAdmin) return 'Super Admin';
+  switch (role) {
+    case 'admin':
+      return 'Admin (BTC)';
+    case 'referee':
+      return 'Trọng tài';
+    case 'secretary':
+      return 'Thư ký';
+    case 'athlete':
+      return 'Đội trưởng / VĐV';
+    case 'member':
+      return 'Thành viên';
+    default:
+      return 'Khách xem';
+  }
+}
+
 export function canUserSyncFirestore(
   user?: UserProfile | null,
   usersList?: UserAccount[]
 ): boolean {
   if (!user || user.role === 'viewer') return false;
   if (isSuperAdminUser(user)) return true;
-  if (usersList && usersList.length > 0) {
-    const matched = usersList.find(
-      (u) =>
-        (u.username && user.username && u.username.toLowerCase() === user.username.toLowerCase()) ||
-        (u.email && user.email && u.email.toLowerCase() === user.email.toLowerCase())
-    );
-    if (matched) {
-      return Boolean(matched.canSyncFirestore || isSuperAdminUser(matched));
-    }
+  const matched = findMatchingUserAccount(user, usersList);
+  if (matched) {
+    return Boolean(matched.canSyncFirestore || isSuperAdminUser(matched));
   }
   return Boolean(user.canSyncFirestore);
+}
+
+export function canUserEditSchedule(
+  user?: UserProfile | null,
+  usersList?: UserAccount[]
+): boolean {
+  if (!user || user.role === 'viewer') return false;
+  if (isSuperAdminUser(user)) return true;
+  const matched = findMatchingUserAccount(user, usersList);
+  const effRole = matched?.role || user.role;
+  if (effRole === 'admin') return true;
+  if (matched) return Boolean(matched.canEditSchedule);
+  return Boolean(user.canEditSchedule);
+}
+
+export function canUserEditAnyScore(
+  user?: UserProfile | null,
+  usersList?: UserAccount[]
+): boolean {
+  if (!user || user.role === 'viewer') return false;
+  if (isSuperAdminUser(user)) return true;
+  const matched = findMatchingUserAccount(user, usersList);
+  const effRole = matched?.role || user.role;
+  if (effRole === 'admin') return true;
+  if (matched) return Boolean(matched.canEditScores);
+  return Boolean(user.canEditScores);
+}
+
+export function isUserAssignedToMatch(
+  user?: UserProfile | null,
+  match?: {
+    refereeName?: string;
+    refereeEmail?: string;
+    refereeUserId?: string;
+    secretaryName?: string;
+    secretaryEmail?: string;
+    secretaryUserId?: string;
+  } | null,
+  usersList?: UserAccount[]
+): boolean {
+  if (!user || !match) return false;
+  const matched = findMatchingUserAccount(user, usersList);
+  const userIds = new Set(
+    [user.uid, matched?.uid, matched?.id]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .map((v) => v.trim())
+  );
+  const userEmails = new Set(
+    [user.email, matched?.email, matched?.username, user.username]
+      .filter((v): v is string => Boolean(v && v.trim() && v.includes('@')))
+      .map((v) => v.trim().toLowerCase())
+  );
+  const userNames = new Set(
+    [user.displayName, matched?.displayName, user.username, matched?.username]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .map((v) => v.trim().toLowerCase())
+  );
+
+  // Explicit ID / Email assignment check
+  if (match.refereeUserId && userIds.has(match.refereeUserId.trim())) return true;
+  if (match.secretaryUserId && userIds.has(match.secretaryUserId.trim())) return true;
+  if (match.refereeEmail && userEmails.has(match.refereeEmail.trim().toLowerCase())) return true;
+  if (match.secretaryEmail && userEmails.has(match.secretaryEmail.trim().toLowerCase())) return true;
+
+  // Name fallback check ONLY if no explicit email/userId was set for that slot
+  const refName = (match.refereeName || '').trim().toLowerCase();
+  if (!match.refereeUserId && !match.refereeEmail && refName && userNames.has(refName)) {
+    return true;
+  }
+  const secName = (match.secretaryName || '').trim().toLowerCase();
+  if (!match.secretaryUserId && !match.secretaryEmail && secName && userNames.has(secName)) {
+    return true;
+  }
+
+  return false;
+}
+
+export function canUserScoreMatch(
+  user?: UserProfile | null,
+  match?: {
+    refereeName?: string;
+    refereeEmail?: string;
+    refereeUserId?: string;
+    secretaryName?: string;
+    secretaryEmail?: string;
+    secretaryUserId?: string;
+  } | null,
+  usersList?: UserAccount[]
+): boolean {
+  if (!user || !match || user.role === 'viewer') return false;
+  if (canUserEditAnyScore(user, usersList)) return true;
+  const matched = findMatchingUserAccount(user, usersList);
+  const effRole = matched?.role || user.role;
+  if (effRole === 'referee' || effRole === 'secretary') {
+    return isUserAssignedToMatch(user, match, usersList);
+  }
+  return false;
+}
+
+export function canUserPrintSchedule(user?: UserProfile | null): boolean {
+  if (!user) return true;
+  return (
+    user.role === 'member' ||
+    user.role === 'admin' ||
+    user.role === 'referee' ||
+    user.role === 'secretary' ||
+    user.role === 'athlete' ||
+    user.role === 'viewer'
+  );
 }
 
 export const DEFAULT_GUEST_USER: UserProfile = {
@@ -563,6 +701,8 @@ export const DEFAULT_GUEST_USER: UserProfile = {
   title: 'Chưa đăng nhập',
   isSuperAdmin: false,
   canSyncFirestore: false,
+  canEditSchedule: false,
+  canEditScores: false,
 };
 
 export const DEFAULT_VENUES: VenueConfig[] = [

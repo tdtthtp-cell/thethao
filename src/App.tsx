@@ -25,11 +25,15 @@ import {
   INITIAL_USER_ACCOUNTS,
   SUPER_ADMIN_EMAIL,
   canManageTournament,
+  canUserEditSchedule,
+  canUserScoreMatch,
   canUserSyncFirestore,
   computeSetMatchTournamentPoints,
   ensureTournamentsList,
+  findMatchingUserAccount,
   getEffectiveAthleteScope,
   getEffectiveSetPointRules,
+  getRoleLabel,
   isMindSport,
   isSuperAdminUser,
   loadTournamentState,
@@ -41,7 +45,7 @@ import {
 } from './services/initialData';
 import { isByeTeam } from './services/chessScheduler';
 import { getVenueForGroup, sortGroupsByVenue } from './services/venueService';
-import { logoutGoogle } from './services/firebaseAuth';
+import { initAuth, logoutGoogle } from './services/firebaseAuth';
 import {
   subscribeToFirestore,
   testFirestoreConnection,
@@ -58,6 +62,7 @@ import {
   deleteAthleteFromFirestore,
   deleteMultipleAthletesFromFirestore,
   syncMatchToFirestore,
+  syncAssignedMatchScoreToFirestore,
   syncAllMatchesToFirestore,
   deleteMatchFromFirestore,
   deleteMultipleMatchesFromFirestore,
@@ -156,6 +161,69 @@ export default function App() {
     setFirestoreWritePermission(canSyncFirestore);
   }, [canSyncFirestore]);
 
+  // Keep active user's role & delegated permissions live-synced whenever users collection updates
+  useEffect(() => {
+    if (!currentUser || currentUser.role === 'viewer') return;
+    if (isSuperAdminUser(currentUser)) return;
+    const matched = findMatchingUserAccount(currentUser, users);
+    if (!matched) return;
+    const nextCanSync = Boolean(matched.canSyncFirestore);
+    const nextCanEditSched = matched.role === 'admin' || Boolean(matched.canEditSchedule);
+    const nextCanEditScores = matched.role === 'admin' || Boolean(matched.canEditScores);
+    const changed =
+      currentUser.role !== matched.role ||
+      Boolean(currentUser.canSyncFirestore) !== nextCanSync ||
+      Boolean(currentUser.canEditSchedule) !== nextCanEditSched ||
+      Boolean(currentUser.canEditScores) !== nextCanEditScores ||
+      (matched.emailVerified !== undefined && currentUser.emailVerified !== matched.emailVerified);
+    if (changed) {
+      const updatedProfile: UserProfile = {
+        ...currentUser,
+        uid: matched.uid || currentUser.uid || matched.id,
+        role: matched.role,
+        title: matched.title || getRoleLabel(matched.role),
+        emailVerified: matched.emailVerified ?? currentUser.emailVerified,
+        canSyncFirestore: nextCanSync,
+        canEditSchedule: nextCanEditSched,
+        canEditScores: nextCanEditScores,
+        assignedSports: matched.assignedSports,
+        assignedCategories: matched.assignedCategories,
+        assignedTournaments: matched.assignedTournaments,
+      };
+      setCurrentUser(updatedProfile);
+      try {
+        localStorage.setItem('sport_tournament_active_user', JSON.stringify(updatedProfile));
+      } catch {
+        // ignore
+      }
+    }
+  }, [users, currentUser]);
+
+  // Sync Firebase Auth session email verification status on reload
+  useEffect(() => {
+    const unsub = initAuth((fbUser) => {
+      if (!fbUser?.email) return;
+      setCurrentUser((prev) => {
+        if (prev.role === 'viewer') return prev;
+        if (prev.authProvider !== 'email' && prev.authProvider !== 'google') return prev;
+        if ((prev.email || '').toLowerCase() !== (fbUser.email || '').toLowerCase()) return prev;
+        if (prev.uid === fbUser.uid && prev.emailVerified === fbUser.emailVerified) return prev;
+        const next: UserProfile = {
+          ...prev,
+          uid: fbUser.uid,
+          emailVerified: fbUser.emailVerified,
+        };
+        try {
+          localStorage.setItem('sport_tournament_active_user', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    });
+    return () => unsub();
+  }, []);
+
   const handleLogin = (profile: UserProfile) => {
     const isSuper = isSuperAdminUser(profile);
     const allowedSync = isSuper || canUserSyncFirestore(profile, users);
@@ -164,9 +232,11 @@ export default function App() {
       role: isSuper ? 'admin' : profile.role,
       isSuperAdmin: isSuper,
       canSyncFirestore: allowedSync,
+      canEditSchedule: isSuper || profile.role === 'admin' || Boolean(profile.canEditSchedule),
+      canEditScores: isSuper || profile.role === 'admin' || Boolean(profile.canEditScores),
       title: isSuper
         ? 'Super Admin (Toàn quyền hệ thống & Đồng bộ Firestore)'
-        : profile.title,
+        : profile.title || getRoleLabel(profile.role),
     };
     setFirestoreWritePermission(allowedSync);
     setCurrentUser(enrichedProfile);
@@ -229,7 +299,7 @@ export default function App() {
   );
 
   const handleOpenAthleteExcelImport = (teamIdOrName?: string) => {
-    if (!currentUser || currentUser.role === 'viewer') {
+    if (!currentUser || currentUser.role === 'viewer' || currentUser.role === 'member') {
       setIsAuthOpen(true);
       return;
     }
@@ -938,6 +1008,10 @@ export default function App() {
   const handleGenerateSchedule = useCallback(
     (customTeamsList?: Team[], startDate?: string, startHour: number = 8, intervalMinutes: number = 45) => {
       if (!checkAuthOrPrompt()) return;
+      if (!canUserEditSchedule(currentUser, users)) {
+        alert('Chỉ Super Admin, Admin hoặc tài khoản được phân quyền sửa lịch mới có thể xếp lịch thi đấu!');
+        return;
+      }
 
       const activeTeams = customTeamsList || teams;
       const effectiveTeams = [...activeTeams];
@@ -1064,7 +1138,7 @@ export default function App() {
         `Tự động xếp lịch thi đấu vòng tròn ${newGeneratedMatches.length} trận cho ${sortedGroups.length} bảng/khối`
       );
     },
-    [teams, matches, sports, config, checkAuthOrPrompt, getAuthorStamp, resolveTargetTournament, logAuditAction]
+    [teams, matches, sports, config, currentUser, users, checkAuthOrPrompt, getAuthorStamp, resolveTargetTournament, logAuditAction]
   );
 
   const handleApplyMatchesBatch = (
@@ -1073,6 +1147,10 @@ export default function App() {
     noticeMsg: string
   ) => {
     if (!checkAuthOrPrompt()) return;
+    if (!canUserEditSchedule(currentUser, users)) {
+      alert('Chỉ Super Admin, Admin hoặc tài khoản được phân quyền sửa lịch mới có thể cập nhật lịch thi đấu!');
+      return;
+    }
 
     const { authorName, nowFormatted } = getAuthorStamp();
     const { tournamentId: targetTourId, tournamentName: targetTourName } = resolveTargetTournament();
@@ -1127,6 +1205,10 @@ export default function App() {
 
   const handleReorderMatches = (reorderedMatches: Match[], noticeMsg?: string) => {
     if (!checkAuthOrPrompt()) return;
+    if (!canUserEditSchedule(currentUser, users)) {
+      alert('Chỉ Super Admin, Admin hoặc tài khoản được phân quyền sửa lịch mới có thể đổi thứ tự trận đấu!');
+      return;
+    }
 
     const { authorName, nowFormatted } = getAuthorStamp();
     const stampedMatches = reorderedMatches.map((m) => ({
@@ -1164,6 +1246,37 @@ export default function App() {
 
     if (!isTimerTickOnly && !checkAuthOrPrompt()) return;
 
+    const canEditSched = canUserEditSchedule(currentUser, users);
+    const targetForAuth = prevMatch || updated;
+    const canScoreThis = canUserScoreMatch(currentUser, targetForAuth, users);
+
+    if (!isTimerTickOnly) {
+      const isScheduleMetadataChanged =
+        prevMatch &&
+        (prevMatch.code !== updated.code ||
+          prevMatch.stage !== updated.stage ||
+          prevMatch.pitch !== updated.pitch ||
+          prevMatch.date !== updated.date ||
+          prevMatch.time !== updated.time ||
+          prevMatch.home.id !== updated.home.id ||
+          prevMatch.away.id !== updated.away.id ||
+          prevMatch.refereeName !== updated.refereeName ||
+          prevMatch.secretaryName !== updated.secretaryName ||
+          prevMatch.refereeEmail !== updated.refereeEmail ||
+          prevMatch.secretaryEmail !== updated.secretaryEmail ||
+          prevMatch.refereeUserId !== updated.refereeUserId ||
+          prevMatch.secretaryUserId !== updated.secretaryUserId);
+
+      if (isScheduleMetadataChanged && !canEditSched) {
+        alert('Bạn không có quyền chỉnh sửa thông tin lịch thi đấu. Chỉ Super Admin/Admin hoặc người được phân quyền mới được sửa lịch!');
+        return;
+      }
+      if (!canEditSched && !canScoreThis) {
+        alert('Bạn chưa được phân công hoặc phân quyền nhập/sửa kết quả trận đấu này!');
+        return;
+      }
+    }
+
     const { authorName, nowFormatted } = getAuthorStamp();
     const stampedMatch: Match = isTimerTickOnly
       ? updated
@@ -1178,7 +1291,11 @@ export default function App() {
       broadcastTournamentUpdate('TOURNAMENT_STATE_UPDATE', { matches: next });
       return next;
     });
-    syncMatchToFirestore(stampedMatch);
+    if (canSyncFirestore) {
+      syncMatchToFirestore(stampedMatch);
+    } else if (canScoreThis) {
+      syncAssignedMatchScoreToFirestore(stampedMatch);
+    }
 
     if (!isTimerTickOnly) {
       logAuditAction(
@@ -1194,6 +1311,10 @@ export default function App() {
 
   const handleAddMatch = (newM: Match) => {
     if (!checkAuthOrPrompt()) return;
+    if (!canUserEditSchedule(currentUser, users)) {
+      alert('Chỉ Super Admin, Admin hoặc tài khoản được phân quyền sửa lịch mới có thể thêm trận đấu!');
+      return;
+    }
 
     const { authorName, nowFormatted } = getAuthorStamp();
     const { tournamentId: targetTourId, tournamentName: targetTourName } = resolveTargetTournament();
@@ -1221,6 +1342,10 @@ export default function App() {
 
   const handleDeleteMatch = async (matchId: string) => {
     if (!checkAuthOrPrompt()) return;
+    if (!canUserEditSchedule(currentUser, users)) {
+      alert('Chỉ Super Admin, Admin hoặc tài khoản được phân quyền sửa lịch mới có thể xóa trận đấu!');
+      return;
+    }
 
     const targetMatch = matches.find((m) => m.id === matchId);
     setMatches((prev) => {
@@ -1244,6 +1369,10 @@ export default function App() {
 
   const handleDeleteMultipleMatches = async (matchIds: string[]) => {
     if (!checkAuthOrPrompt()) return;
+    if (!canUserEditSchedule(currentUser, users)) {
+      alert('Chỉ Super Admin, Admin hoặc tài khoản được phân quyền sửa lịch mới có thể xóa hàng loạt trận đấu!');
+      return;
+    }
     if (!matchIds || matchIds.length === 0) return;
 
     const idSet = new Set(matchIds);
@@ -2156,8 +2285,21 @@ export default function App() {
     ) {
       const updatedProfile: UserProfile = {
         ...currentUser,
+        uid: normalizedAcc.uid || currentUser.uid || normalizedAcc.id,
+        role: normalizedAcc.role,
+        title: normalizedAcc.title || getRoleLabel(normalizedAcc.role, normalizedAcc.isSuperAdmin),
+        emailVerified: normalizedAcc.emailVerified ?? currentUser.emailVerified,
         isSuperAdmin: Boolean(normalizedAcc.isSuperAdmin),
         canSyncFirestore: Boolean(normalizedAcc.isSuperAdmin || normalizedAcc.canSyncFirestore),
+        canEditSchedule: Boolean(
+          normalizedAcc.isSuperAdmin || normalizedAcc.role === 'admin' || normalizedAcc.canEditSchedule
+        ),
+        canEditScores: Boolean(
+          normalizedAcc.isSuperAdmin || normalizedAcc.role === 'admin' || normalizedAcc.canEditScores
+        ),
+        assignedSports: normalizedAcc.assignedSports,
+        assignedCategories: normalizedAcc.assignedCategories,
+        assignedTournaments: normalizedAcc.assignedTournaments,
       };
       setCurrentUser(updatedProfile);
       try {
@@ -2654,6 +2796,7 @@ export default function App() {
               athletes={athletes}
               sports={sports}
               tournaments={tournaments}
+              users={users}
               config={config}
               user={currentUser}
               standingsByGroup={standingsByGroup}
@@ -2863,6 +3006,8 @@ export default function App() {
         match={editingMatch}
         teams={teams}
         tournaments={tournaments}
+        users={users}
+        canEditSchedule={canUserEditSchedule(currentUser, users)}
         config={config}
         isOpen={isMatchEditModalOpen}
         onClose={() => setIsMatchEditModalOpen(false)}

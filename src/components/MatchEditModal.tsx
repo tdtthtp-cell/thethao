@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { X, Edit3, AlertCircle, Hash, Trash2 } from 'lucide-react';
-import { Match, MatchSetScores, MatchStatus, Team, Tournament, TournamentConfig } from '../types';
+import { Match, MatchSetScores, MatchStatus, Team, Tournament, TournamentConfig, UserAccount } from '../types';
 import {
   DEFAULT_TOURNAMENT_ID,
   getMindSportSideLabels,
+  getRoleLabel,
   isMindSport,
   matchesSportScope,
   matchesTournamentScope,
@@ -13,6 +14,8 @@ interface MatchEditModalProps {
   match: Match | null;
   teams: Team[];
   tournaments?: Tournament[];
+  users?: UserAccount[];
+  canEditSchedule?: boolean;
   config: TournamentConfig;
   isOpen: boolean;
   onClose: () => void;
@@ -24,6 +27,8 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
   match,
   teams,
   tournaments = [],
+  users = [],
+  canEditSchedule = true,
   config,
   isOpen,
   onClose,
@@ -57,9 +62,29 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
     }
   );
   const [refereeName, setRefereeName] = useState(match.refereeName || config.referee);
+  const [refereeEmail, setRefereeEmail] = useState(match.refereeEmail || '');
+  const [refereeUserId, setRefereeUserId] = useState(match.refereeUserId || '');
   const [secretaryName, setSecretaryName] = useState(match.secretaryName || config.secretary);
+  const [secretaryEmail, setSecretaryEmail] = useState(match.secretaryEmail || '');
+  const [secretaryUserId, setSecretaryUserId] = useState(match.secretaryUserId || '');
   const [notes, setNotes] = useState(match.notes || '');
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  const officialUsers = users.filter((u) => u.role !== 'viewer');
+  const findSelectedOfficialId = (uId: string, email: string) => {
+    if (uId && officialUsers.some((u) => u.id === uId || u.uid === uId)) {
+      return officialUsers.find((u) => u.id === uId || u.uid === uId)?.id || '';
+    }
+    if (email) {
+      const byEmail = officialUsers.find(
+        (u) =>
+          (u.email && u.email.toLowerCase() === email.toLowerCase()) ||
+          u.username.toLowerCase() === email.toLowerCase()
+      );
+      if (byEmail) return byEmail.id;
+    }
+    return '';
+  };
 
   const effectiveTourId =
     match.tournamentId ||
@@ -139,7 +164,11 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
       status,
       scores,
       refereeName: refereeName.trim(),
+      refereeEmail: refereeEmail.trim() || undefined,
+      refereeUserId: refereeUserId.trim() || undefined,
       secretaryName: secretaryName.trim(),
+      secretaryEmail: secretaryEmail.trim() || undefined,
+      secretaryUserId: secretaryUserId.trim() || undefined,
       notes: notes.trim(),
     };
 
@@ -332,27 +361,87 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold uppercase text-slate-500">
                 Trọng Tài Chính
               </label>
+              {officialUsers.length > 0 && canEditSchedule && (
+                <select
+                  value={findSelectedOfficialId(refereeUserId, refereeEmail)}
+                  onChange={(e) => {
+                    const selected = officialUsers.find((u) => u.id === e.target.value);
+                    if (selected) {
+                      setRefereeName(selected.displayName || selected.username);
+                      setRefereeEmail(selected.email || (selected.username.includes('@') ? selected.username : ''));
+                      setRefereeUserId(selected.uid || selected.id);
+                    } else {
+                      setRefereeEmail('');
+                      setRefereeUserId('');
+                    }
+                  }}
+                  className="w-full px-2.5 py-2 text-xs bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 rounded-xl outline-none font-semibold text-sky-900 dark:text-sky-200 cursor-pointer"
+                >
+                  <option value="">-- Chọn tài khoản trọng tài (hoặc nhập tay) --</option>
+                  {officialUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.displayName} ({getRoleLabel(u.role, u.isSuperAdmin)}{u.email ? ` · ${u.email}` : ''})
+                    </option>
+                  ))}
+                </select>
+              )}
               <input
                 type="text"
+                disabled={!canEditSchedule}
                 value={refereeName}
-                onChange={(e) => setRefereeName(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl outline-none"
+                onChange={(e) => {
+                  setRefereeName(e.target.value);
+                  setRefereeEmail('');
+                  setRefereeUserId('');
+                }}
+                placeholder="Tên trọng tài..."
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl outline-none disabled:opacity-60"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold uppercase text-slate-500">
                 Thư Ký Bàn
               </label>
+              {officialUsers.length > 0 && canEditSchedule && (
+                <select
+                  value={findSelectedOfficialId(secretaryUserId, secretaryEmail)}
+                  onChange={(e) => {
+                    const selected = officialUsers.find((u) => u.id === e.target.value);
+                    if (selected) {
+                      setSecretaryName(selected.displayName || selected.username);
+                      setSecretaryEmail(selected.email || (selected.username.includes('@') ? selected.username : ''));
+                      setSecretaryUserId(selected.uid || selected.id);
+                    } else {
+                      setSecretaryEmail('');
+                      setSecretaryUserId('');
+                    }
+                  }}
+                  className="w-full px-2.5 py-2 text-xs bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl outline-none font-semibold text-emerald-900 dark:text-emerald-200 cursor-pointer"
+                >
+                  <option value="">-- Chọn tài khoản thư ký (hoặc nhập tay) --</option>
+                  {officialUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.displayName} ({getRoleLabel(u.role, u.isSuperAdmin)}{u.email ? ` · ${u.email}` : ''})
+                    </option>
+                  ))}
+                </select>
+              )}
               <input
                 type="text"
+                disabled={!canEditSchedule}
                 value={secretaryName}
-                onChange={(e) => setSecretaryName(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl outline-none"
+                onChange={(e) => {
+                  setSecretaryName(e.target.value);
+                  setSecretaryEmail('');
+                  setSecretaryUserId('');
+                }}
+                placeholder="Tên thư ký..."
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl outline-none disabled:opacity-60"
               />
             </div>
           </div>
@@ -622,7 +711,7 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
           </div>
 
           <div className="pt-2 flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800">
-            {onDelete && !confirmDelete && (
+            {onDelete && canEditSchedule && !confirmDelete && (
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
@@ -634,7 +723,7 @@ export const MatchEditModal: React.FC<MatchEditModalProps> = ({
               </button>
             )}
 
-            {onDelete && confirmDelete && (
+            {onDelete && canEditSchedule && confirmDelete && (
               <div className="flex items-center gap-2">
                 <span className="text-xs text-rose-600 font-bold">Xóa trận này?</span>
                 <button

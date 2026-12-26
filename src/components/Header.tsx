@@ -23,7 +23,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { Tournament, TournamentConfig, UserProfile } from '../types';
-import { canManageTournament, isSuperAdminUser, sortSportsByOrder } from '../services/initialData';
+import { canManageTournament, getRoleLabel, isSuperAdminUser, sortSportsByOrder } from '../services/initialData';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
@@ -384,9 +384,13 @@ export const Header: React.FC<HeaderProps> = ({
                       ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800 hover:bg-emerald-100'
                       : 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-300 dark:border-sky-800 hover:bg-sky-100'
                   }`}
-                  title={`Tài khoản: ${user.displayName || user.username} (${
-                    isSuperAdmin ? 'Super Admin' : user.role
-                  })`}
+                  title={`Tài khoản: ${user.displayName || user.username} (${getRoleLabel(user.role, isSuperAdmin)})${
+                    user.authProvider === 'email'
+                      ? user.emailVerified
+                        ? ' · Đã xác thực email'
+                        : ' · Chưa xác thực email'
+                      : ''
+                  }`}
                 >
                   {user.authProvider === 'google' ? (
                     <GoogleIcon />
@@ -404,6 +408,14 @@ export const Header: React.FC<HeaderProps> = ({
                     <span className="px-1.5 py-0.2 rounded-md bg-amber-500 text-white text-[9px] font-black uppercase shrink-0">
                       Super Admin
                     </span>
+                  )}
+                  {!isSuperAdmin && user.role === 'member' && (
+                    <span className="hidden sm:inline px-1.5 py-0.2 rounded-md bg-sky-200/80 dark:bg-sky-900 text-sky-800 dark:text-sky-200 text-[9px] font-bold shrink-0">
+                      Thành viên
+                    </span>
+                  )}
+                  {user.authProvider === 'email' && user.emailVerified === false && (
+                    <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" title="Email chưa được xác thực" />
                   )}
                 </button>
 

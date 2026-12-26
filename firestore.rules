@@ -1,59 +1,234 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Config documents
-    match /config/{document=**} {
-      allow read, write: if true;
-    }
-
-    // Tournaments collection (Multi-tournament system)
-    match /tournaments/{document=**} {
-      allow read, write: if true;
-    }
-
-    // Sports documents
-    match /sports/{document=**} {
-      allow read, write: if true;
-    }
-
-    // Teams collection
-    match /teams/{document=**} {
-      allow read, write: if true;
-    }
-
-    // Athletes collection
-    match /athletes/{document=**} {
-      allow read, write: if true;
-    }
-
-    // Matches and scores collection (realtime live scoring across devices)
-    match /matches/{document=**} {
-      allow read, write: if true;
-    }
-
-    // Notifications
-    match /notifications/{document=**} {
-      allow read, write: if true;
-    }
-
-    // Users collection (Admin and tournament officials)
-    match /users/{document=**} {
-      allow read, write: if true;
-    }
-
-    // Audit logs (Lưu dấu vết các thao tác quản trị)
-    match /audit_logs/{document=**} {
-      allow read, write: if true;
-    }
-
-    // Connection test document
-    match /test/{document=**} {
-      allow read, write: if true;
-    }
-
-    // Default fallback
+    // Global default-deny safety net
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    // ---------- Helpers ----------
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isVerified() && request.auth.token.email == 'tdtt.htp@gmail.com';
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasUserDoc() {
+      return isSignedIn() && exists(userDocPath());
+    }
+
+    function currentUserData() {
+      return get(userDocPath()).data;
+    }
+
+    function isAdminUser() {
+      return isSuperAdmin() || (
+        isVerified() &&
+        hasUserDoc() &&
+        (currentUserData().role == 'admin' || currentUserData().isSuperAdmin == true)
+      );
+    }
+
+    function canSyncToFirestore() {
+      return isSuperAdmin() || (
+        isVerified() &&
+        hasUserDoc() &&
+        (currentUserData().canSyncFirestore == true || currentUserData().isSuperAdmin == true)
+      );
+    }
+
+    function canEditScheduleUser() {
+      return isAdminUser() || (
+        isVerified() &&
+        hasUserDoc() &&
+        currentUserData().canEditSchedule == true
+      );
+    }
+
+    function canEditScoresUser() {
+      return isAdminUser() || (
+        isVerified() &&
+        hasUserDoc() &&
+        currentUserData().canEditScores == true
+      );
+    }
+
+    function isAssignedOfficial(matchData) {
+      return isVerified() && hasUserDoc() &&
+        (currentUserData().role == 'referee' || currentUserData().role == 'secretary') && (
+          ('refereeUserId' in matchData && matchData.refereeUserId == request.auth.uid) ||
+          ('secretaryUserId' in matchData && matchData.secretaryUserId == request.auth.uid) ||
+          ('refereeEmail' in matchData && matchData.refereeEmail is string && request.auth.token.email is string && matchData.refereeEmail == request.auth.token.email) ||
+          ('secretaryEmail' in matchData && matchData.secretaryEmail is string && request.auth.token.email is string && matchData.secretaryEmail == request.auth.token.email)
+        );
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['id', 'username', 'displayName', 'role']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.username is string && data.username.size() > 0 && data.username.size() <= 200 &&
+        data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 200 &&
+        data.role in ['admin', 'referee', 'secretary', 'athlete', 'member', 'viewer'] &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 200)) &&
+        (!('password' in data) || (data.password is string && data.password.size() <= 200));
+    }
+
+    function isValidSelfMemberCreate(data, userId) {
+      return isSignedIn() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserAccount(data) &&
+        data.uid == request.auth.uid &&
+        data.id == request.auth.uid &&
+        data.role == 'member' &&
+        data.isSuperAdmin == false &&
+        data.canSyncFirestore == false &&
+        data.canEditSchedule == false &&
+        data.canEditScores == false;
+    }
+
+    // ---------- Public Tournament Display Collections ----------
+    match /test/connection {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /config/{configDocId} {
+      allow read: if true;
+      allow create, update, delete: if isValidId(configDocId) && (isSuperAdmin() || canSyncToFirestore());
+    }
+
+    match /tournaments/{tournamentId} {
+      allow read: if true;
+      allow create, update, delete: if isValidId(tournamentId) && (isSuperAdmin() || canSyncToFirestore());
+    }
+
+    match /sports/{sportId} {
+      allow read: if true;
+      allow create, update, delete: if isValidId(sportId) && (isSuperAdmin() || canSyncToFirestore());
+    }
+
+    match /teams/{teamId} {
+      allow read: if true;
+      allow create, update, delete: if isValidId(teamId) && (isSuperAdmin() || canSyncToFirestore());
+    }
+
+    match /athletes/{athleteId} {
+      allow read: if true;
+      allow create, update, delete: if isValidId(athleteId) && (isSuperAdmin() || canSyncToFirestore());
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if true;
+      allow create, update, delete: if isValidId(notificationId) && (isSuperAdmin() || canSyncToFirestore());
+    }
+
+    // ---------- Matches (Schedule + Per-Match Official Scoring) ----------
+    match /matches/{matchId} {
+      allow read: if true;
+      allow create: if isValidId(matchId) && (isSuperAdmin() || canSyncToFirestore() || canEditScheduleUser());
+      allow delete: if isValidId(matchId) && (isSuperAdmin() || canSyncToFirestore() || canEditScheduleUser());
+      allow update: if isValidId(matchId) && (
+        isSuperAdmin() ||
+        canSyncToFirestore() ||
+        canEditScheduleUser() ||
+        (
+          (canEditScoresUser() || isAssignedOfficial(existing())) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'timer',
+            'scores',
+            'currentServer',
+            'events',
+            'notes',
+            'lastUpdatedBy',
+            'lastUpdatedAt'
+          ])
+        )
+      );
+    }
+
+    // ---------- Users (PII-Restricted + Auto-Member Self-Registration) ----------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (
+        userId == request.auth.uid ||
+        isSuperAdmin() ||
+        isAdminUser()
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isAdminUser() ||
+        resource.data.uid == request.auth.uid
+      );
+      allow create: if (
+        isValidSelfMemberCreate(incoming(), userId) ||
+        (isValidId(userId) && isValidUserAccount(incoming()) && isSuperAdmin()) ||
+        (
+          isValidId(userId) &&
+          isValidUserAccount(incoming()) &&
+          isAdminUser() &&
+          incoming().isSuperAdmin != true &&
+          incoming().canSyncFirestore != true &&
+          incoming().role != 'admin'
+        )
+      );
+      allow update: if isValidId(userId) && isValidUserAccount(incoming()) && (
+        isSuperAdmin() ||
+        (
+          isAdminUser() &&
+          (!('isSuperAdmin' in existing()) || existing().isSuperAdmin != true) &&
+          (!('isSuperAdmin' in incoming()) || incoming().isSuperAdmin != true) &&
+          ((!('canSyncFirestore' in incoming()) && !('canSyncFirestore' in existing())) ||
+            (('canSyncFirestore' in incoming()) && ('canSyncFirestore' in existing()) && incoming().canSyncFirestore == existing().canSyncFirestore)) &&
+          (incoming().role != 'admin' || existing().role == 'admin')
+        ) ||
+        (
+          isSignedIn() &&
+          userId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'uid',
+            'email',
+            'displayName',
+            'emailVerified',
+            'authProvider'
+          ])
+        )
+      );
+      allow delete: if isValidId(userId) && (
+        (isSuperAdmin() && (!('isSuperAdmin' in existing()) || existing().isSuperAdmin != true)) ||
+        (isAdminUser() && (!('isSuperAdmin' in existing()) || existing().isSuperAdmin != true) && existing().role != 'admin')
+      );
+    }
+
+    // ---------- Audit Logs (Admin & Super Admin Read, Verified Sync Write) ----------
+    match /audit_logs/{logId} {
+      allow read: if isSuperAdmin() || isAdminUser();
+      allow create: if isValidId(logId) && (isSuperAdmin() || canSyncToFirestore() || canEditScheduleUser() || canEditScoresUser());
+      allow delete: if isValidId(logId) && (isSuperAdmin() || isAdminUser());
+      allow update: if false;
     }
   }
 }

@@ -565,6 +565,88 @@ export async function syncUserToFirestore(user: UserAccount) {
   }
 }
 
+/**
+ * Allows a newly authenticated Email/Google user to create their own auto-approved `member` record
+ * in Firestore (or update only their own non-privilege profile fields like emailVerified/displayName).
+ * Does NOT grant admin, schedule edit, score edit, or Firestore sync privileges.
+ */
+export async function saveSelfMemberProfile(profile: {
+  uid: string;
+  email: string;
+  displayName: string;
+  emailVerified: boolean;
+  authProvider: 'email' | 'google';
+}): Promise<void> {
+  if (!profile.uid || !profile.email) return;
+  const isSuper = isSuperAdminUser({ email: profile.email, username: profile.email });
+  try {
+    const userDocRef = doc(db, USERS_COL, profile.uid);
+    const snap = await getDocFromServer(userDocRef).catch(() => null);
+    if (snap && snap.exists()) {
+      await setDoc(
+        userDocRef,
+        cleanForFirestore({
+          uid: profile.uid,
+          email: profile.email.trim().toLowerCase(),
+          displayName: profile.displayName || profile.email.split('@')[0],
+          emailVerified: profile.emailVerified,
+          authProvider: profile.authProvider,
+        }),
+        { merge: true }
+      );
+      return;
+    }
+    const newMember: UserAccount = {
+      id: profile.uid,
+      uid: profile.uid,
+      username: profile.email.trim().toLowerCase(),
+      password: '',
+      displayName: profile.displayName || profile.email.split('@')[0],
+      role: isSuper ? 'admin' : 'member',
+      title: isSuper
+        ? 'Super Admin (Toàn quyền hệ thống & Đồng bộ Firestore)'
+        : 'Thành viên (Tự động duyệt)',
+      email: profile.email.trim().toLowerCase(),
+      emailVerified: profile.emailVerified,
+      authProvider: profile.authProvider,
+      isSuperAdmin: isSuper,
+      canSyncFirestore: isSuper,
+      canEditSchedule: isSuper,
+      canEditScores: isSuper,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    await setDoc(userDocRef, cleanForFirestore(newMember));
+  } catch (err) {
+    console.warn('Could not sync self member profile to Firestore:', err);
+  }
+}
+
+/**
+ * Allows an assigned referee/secretary to push score/status/timer/event updates
+ * for their assigned match even if they do not have full Firestore sync permission.
+ */
+export async function syncAssignedMatchScoreToFirestore(match: Match): Promise<void> {
+  try {
+    const matchRef = doc(db, MATCHES_COL, match.id);
+    await setDoc(
+      matchRef,
+      cleanForFirestore({
+        status: match.status,
+        timer: match.timer,
+        scores: match.scores,
+        currentServer: match.currentServer,
+        events: match.events,
+        notes: match.notes,
+        lastUpdatedBy: match.lastUpdatedBy,
+        lastUpdatedAt: match.lastUpdatedAt,
+      }),
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Could not sync assigned match score to Firestore:', err);
+  }
+}
+
 export async function deleteUserFromFirestore(userId: string) {
   if (!firestoreWriteAllowed) return;
   try {

@@ -1,15 +1,19 @@
-export type UserRole = 'admin' | 'referee' | 'secretary' | 'athlete' | 'viewer';
+export type UserRole = 'admin' | 'referee' | 'secretary' | 'athlete' | 'member' | 'viewer';
 
 export interface UserProfile {
+  uid?: string;
   role: UserRole;
   username: string;
   displayName: string;
   title: string;
   email?: string;
+  emailVerified?: boolean;
   avatarUrl?: string;
-  authProvider?: 'local' | 'google';
+  authProvider?: 'local' | 'google' | 'email';
   isSuperAdmin?: boolean;
   canSyncFirestore?: boolean;
+  canEditSchedule?: boolean;
+  canEditScores?: boolean;
   assignedSports?: string[]; // IDs of sports assigned to this referee/secretary (e.g. ['badminton'])
   assignedCategories?: string[]; // IDs or names of categories assigned (e.g. ['Đơn nam', 'Đôi nam nữ'])
   assignedTournaments?: string[]; // IDs of tournaments assigned to this admin/official
@@ -17,14 +21,19 @@ export interface UserProfile {
 
 export interface UserAccount {
   id: string;
+  uid?: string;
   username: string;
   password: string;
   displayName: string;
   role: UserRole;
   title: string;
   email?: string;
+  emailVerified?: boolean;
+  authProvider?: 'local' | 'google' | 'email';
   isSuperAdmin?: boolean;
   canSyncFirestore?: boolean;
+  canEditSchedule?: boolean;
+  canEditScores?: boolean;
   securityQuestion?: string;
   securityAnswer?: string;
   createdAt: string;
@@ -209,7 +218,11 @@ export interface Match {
   currentServer?: 'home' | 'away';
   events: MatchEvent[];
   refereeName: string;
+  refereeEmail?: string;
+  refereeUserId?: string;
   secretaryName: string;
+  secretaryEmail?: string;
+  secretaryUserId?: string;
   notes?: string;
   groupName?: string; // Canonical group/category bucket for standings when stage is "Ván 1", "Ván 2"...
   roundNumber?: number; // Round number in Swiss / Berger chess scheduling (1, 2, 3...)

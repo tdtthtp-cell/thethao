@@ -36,6 +36,7 @@ import {
   DEFAULT_SET_POINT_RULES,
   DEFAULT_VENUES,
   getEffectiveSetPointRules,
+  getRoleLabel,
   isSuperAdminUser,
   sortSportsByOrder,
 } from '../services/initialData';
@@ -104,10 +105,12 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
   const [newCritDesc, setNewCritDesc] = useState('');
 
   const [newAccCanSyncFirestore, setNewAccCanSyncFirestore] = useState(false);
+  const [newAccCanEditSchedule, setNewAccCanEditSchedule] = useState(false);
+  const [newAccCanEditScores, setNewAccCanEditScores] = useState(false);
 
-  const isAdmin = currentUser.role === 'admin';
+  const isAdmin = currentUser.role === 'admin' || isSuperAdminUser(currentUser);
   const isSuperAdmin = isSuperAdminUser(currentUser);
-  const canManage = currentUser.role === 'admin';
+  const canManage = isAdmin;
 
   const handleChange = (key: keyof TournamentConfig, value: unknown) => {
     onUpdateConfig({
@@ -165,22 +168,15 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
       password: newAccPass.trim(),
       displayName: newAccName.trim() || newAccUser.trim(),
       role: newAccRole,
-      title:
-        newAccRole === 'admin'
-          ? 'Ban Tổ Chức (Admin)'
-          : newAccRole === 'referee'
-          ? 'Trọng Tài Chính'
-          : newAccRole === 'secretary'
-          ? 'Thư Ký Bàn'
-          : newAccRole === 'athlete'
-          ? 'Đội Trưởng / VĐV'
-          : 'Khách Xem',
+      title: getRoleLabel(newAccRole),
       assignedSports: newAccRole === 'referee' || newAccRole === 'secretary' ? newAccAssignedSports : undefined,
       assignedCategories: newAccRole === 'referee' || newAccRole === 'secretary' ? newAccAssignedCategories : undefined,
       assignedTournaments:
         newAccAssignedTournaments.length > 0 ? newAccAssignedTournaments : undefined,
       createdAt: new Date().toISOString().slice(0, 10),
       canSyncFirestore: isSuperAdmin ? newAccCanSyncFirestore : false,
+      canEditSchedule: newAccRole === 'admin' ? true : newAccCanEditSchedule,
+      canEditScores: newAccRole === 'admin' ? true : newAccCanEditScores,
     };
     onSaveUser(newAcc);
     setNewAccUser('');
@@ -188,6 +184,8 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
     setNewAccPass('');
     setNewAccAssignedTournaments([]);
     setNewAccCanSyncFirestore(false);
+    setNewAccCanEditSchedule(false);
+    setNewAccCanEditScores(false);
     setStatusNotice({
       type: 'success',
       text: `Đã cấp tài khoản "${newAcc.username}" (${newAcc.displayName}) thành công! (${users.length + 1}/30 tài khoản).`,
@@ -523,6 +521,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                   <option value="referee">Trọng Tài Chính</option>
                   <option value="secretary">Thư Ký Bàn</option>
                   <option value="athlete">Đội Trưởng / VĐV</option>
+                  <option value="member">Thành Viên (Xem & In Lịch)</option>
                   <option value="viewer">Khách Xem</option>
                 </select>
               </div>
@@ -667,6 +666,29 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                 />
               </div>
 
+              {newAccRole !== 'admin' && newAccRole !== 'viewer' && (
+                <div className="space-y-1.5 p-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl">
+                  <label className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={newAccCanEditSchedule}
+                      onChange={(e) => setNewAccCanEditSchedule(e.target.checked)}
+                      className="w-4 h-4 accent-sky-600 rounded cursor-pointer"
+                    />
+                    <span>Cho phép chỉnh sửa lịch thi đấu</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={newAccCanEditScores}
+                      onChange={(e) => setNewAccCanEditScores(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
+                    />
+                    <span>Cho phép nhập/sửa kết quả mọi trận đấu</span>
+                  </label>
+                </div>
+              )}
+
               {isSuperAdmin && (
                 <label className="flex items-center gap-2 p-2.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 rounded-xl cursor-pointer">
                   <input
@@ -774,27 +796,49 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                             </td>
                             <td className="p-2.5 font-semibold text-slate-800 dark:text-slate-200">{u.displayName}</td>
                             <td className="p-2.5">
-                              <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  uIsSuper
-                                    ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
-                                    : u.role === 'admin'
-                                    ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                                    : u.role === 'referee'
-                                    ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                                    : u.role === 'secretary'
-                                    ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
-                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600'
-                                }`}
-                              >
-                                {uIsSuper ? 'SUPER ADMIN' : u.role.toUpperCase()}
-                              </span>
+                              {uIsSuper ? (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+                                  SUPER ADMIN
+                                </span>
+                              ) : (
+                                <select
+                                  value={u.role}
+                                  onChange={(e) => {
+                                    const nextRole = e.target.value as UserRole;
+                                    if (nextRole === 'admin' && !isSuperAdmin) {
+                                      setStatusNotice({ type: 'error', text: 'Chỉ Super Admin mới có quyền cấp vai trò Admin!' });
+                                      return;
+                                    }
+                                    onSaveUser({
+                                      ...u,
+                                      role: nextRole,
+                                      title: getRoleLabel(nextRole),
+                                      canEditSchedule: nextRole === 'admin' ? true : u.canEditSchedule,
+                                      canEditScores: nextRole === 'admin' ? true : u.canEditScores,
+                                    });
+                                    setStatusNotice({
+                                      type: 'success',
+                                      text: `Đã đổi vai trò "${u.displayName}" thành ${getRoleLabel(nextRole)}.`,
+                                    });
+                                  }}
+                                  className="px-2 py-1 rounded-lg text-[10px] font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none cursor-pointer"
+                                >
+                                  <option value="member">Thành viên</option>
+                                  <option value="referee">Trọng tài</option>
+                                  <option value="secretary">Thư ký</option>
+                                  <option value="athlete">Đội trưởng / VĐV</option>
+                                  <option value="viewer">Khách xem</option>
+                                  {(isSuperAdmin || u.role === 'admin') && (
+                                    <option value="admin">Admin (BTC)</option>
+                                  )}
+                                </select>
+                              )}
                             </td>
                             <td className="p-2.5 text-[11px]">
                               {u.role === 'admin' || uIsSuper ? (
                                 <div className="space-y-0.5">
                                   <span className="text-slate-400 font-semibold">
-                                    {uIsSuper ? 'Toàn quyền hệ thống & Cloud Firestore' : 'Admin giải đấu'}
+                                    {uIsSuper ? 'Toàn quyền hệ thống & Cloud Firestore' : 'Admin giải đấu (Sửa lịch & kết quả)'}
                                   </span>
                                   {!uIsSuper && u.assignedTournaments && u.assignedTournaments.length > 0 && (
                                     <div className="text-[10px] text-amber-600 dark:text-amber-400 font-bold">
@@ -803,17 +847,50 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                                   )}
                                 </div>
                               ) : (
-                                <div className="space-y-0.5">
-                                  <div className="font-semibold text-slate-700 dark:text-slate-300">
-                                    {u.assignedSports && u.assignedSports.length > 0
-                                      ? sports.filter((s) => u.assignedSports?.includes(s.id)).map((s) => s.name).join(', ')
-                                      : 'Tất cả các môn'}
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = !u.canEditSchedule;
+                                        onSaveUser({ ...u, canEditSchedule: next });
+                                        setStatusNotice({
+                                          type: 'success',
+                                          text: `${next ? 'Đã cấp' : 'Đã thu hồi'} quyền sửa lịch cho "${u.displayName}".`,
+                                        });
+                                      }}
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                                        u.canEditSchedule
+                                          ? 'bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border-sky-300 dark:border-sky-700'
+                                          : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700'
+                                      }`}
+                                    >
+                                      {u.canEditSchedule ? '✓ ' : ''}Sửa lịch
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = !u.canEditScores;
+                                        onSaveUser({ ...u, canEditScores: next });
+                                        setStatusNotice({
+                                          type: 'success',
+                                          text: `${next ? 'Đã cấp' : 'Đã thu hồi'} quyền sửa mọi kết quả cho "${u.displayName}".`,
+                                        });
+                                      }}
+                                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                                        u.canEditScores
+                                          ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
+                                          : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700'
+                                      }`}
+                                    >
+                                      {u.canEditScores ? '✓ ' : ''}Sửa điểm
+                                    </button>
                                   </div>
-                                  <div className="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold">
-                                    {u.assignedCategories && u.assignedCategories.length > 0
-                                      ? u.assignedCategories.join(', ')
-                                      : 'Tất cả nội dung'}
-                                  </div>
+                                  {u.authProvider === 'email' && (
+                                    <div className={`text-[10px] font-bold ${u.emailVerified ? 'text-emerald-600' : 'text-amber-600'}`}>
+                                      {u.emailVerified ? 'Email đã xác thực' : 'Email chờ xác thực'}
+                                    </div>
+                                  )}
                                   {u.assignedTournaments && u.assignedTournaments.length > 0 && (
                                     <div className="text-[10px] text-amber-600 dark:text-amber-400 font-bold">
                                       Giải: {tournaments.filter((t) => u.assignedTournaments?.includes(t.id)).map((t) => t.name).join(', ')}
