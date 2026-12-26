@@ -84,7 +84,8 @@ export function sendSmartNotification(
     try {
       new Notification(title, {
         body: message,
-        icon: '/icon.svg',
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
       });
     } catch (e) {
       console.debug('Notification display error:', e);
